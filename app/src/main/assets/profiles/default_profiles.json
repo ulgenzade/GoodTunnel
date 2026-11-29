@@ -1,0 +1,135 @@
+[
+  {
+    "schemaVersion": 1,
+    "id": "tr-superonline",
+    "name": "TR Superonline",
+    "description": "Superonline fiber/ev interneti için önerilen temel TCP/TLS ayrıştırma profili.",
+    "ciadpiArgs": ["--disorder", "3+s", "--tlsrec", "3+s"],
+    "udp": {
+      "mode": "udp",
+      "dropQuic": false
+    },
+    "dns": {
+      "type": "doh",
+      "server": "cloudflare",
+      "endpoint": "https://1.1.1.1/dns-query",
+      "bootstrapIp": "1.1.1.1"
+    },
+    "tags": ["TR", "Superonline"],
+    "verifiedOn": []
+  },
+  {
+    "schemaVersion": 1,
+    "id": "tr-genel-1",
+    "name": "TR Genel-1 (Varsayılan)",
+    "description": "Türkiye geneli ISS ve mobil hatlar için HTTP başlık + TLS kayıt bölme profili.",
+    "ciadpiArgs": ["--split", "1+s", "--disorder", "3+s", "--tlsrec", "3+s", "--mod-http", "h,d"],
+    "udp": {
+      "mode": "udp",
+      "dropQuic": false
+    },
+    "dns": {
+      "type": "doh",
+      "server": "cloudflare",
+      "endpoint": "https://1.1.1.1/dns-query",
+      "bootstrapIp": "1.1.1.1"
+    },
+    "tags": ["TR", "Genel", "Varsayilan"],
+    "verifiedOn": []
+  },
+  {
+    "schemaVersion": 1,
+    "id": "tr-alt-2",
+    "name": "TR Alt-2",
+    "description": "TLS record bölme olmadan split + disorder + HTTP modifikasyonu uygulayan alternatif profil.",
+    "ciadpiArgs": ["--split", "1+s", "--disorder", "3+s", "--mod-http", "h,d"],
+    "udp": {
+      "mode": "udp",
+      "dropQuic": false
+    },
+    "dns": {
+      "type": "doh",
+      "server": "quad9",
+      "endpoint": "https://9.9.9.9/dns-query",
+      "bootstrapIp": "9.9.9.9"
+    },
+    "tags": ["TR", "Alternatif"],
+    "verifiedOn": []
+  },
+  {
+    "schemaVersion": 1,
+    "id": "tr-alt-3",
+    "name": "TR Alt-3 (Düşük Gecikme)",
+    "description": "Minimum manipülasyonlu düşük gecikme profili; oyun ve ses oturumları için hafif ayrıştırma.",
+    "ciadpiArgs": ["--disorder", "1+s", "--tlsrec", "1+s"],
+    "udp": {
+      "mode": "udp",
+      "dropQuic": false
+    },
+    "dns": {
+      "type": "doh",
+      "server": "cloudflare",
+      "endpoint": "https://1.1.1.1/dns-query",
+      "bootstrapIp": "1.1.1.1"
+    },
+    "tags": ["TR", "Alternatif", "DusukGecikme"],
+    "verifiedOn": []
+  },
+  {
+    "schemaVersion": 1,
+    "id": "tr-alt-4",
+    "name": "TR Alt-4 (QUIC Korumalı)",
+    "description": "Split + disorder + HTTP modifikasyonu ile birlikte QUIC (UDP/443) düşürme etkin alternatif.",
+    "ciadpiArgs": ["--split", "1+s", "--disorder", "3+s", "--mod-http", "h,d"],
+    "udp": {
+      "mode": "udp",
+      "dropQuic": true
+    },
+    "dns": {
+      "type": "doh",
+      "server": "adguard",
+      "endpoint": "https://94.140.14.14/dns-query",
+      "bootstrapIp": "94.140.14.14"
+    },
+    "tags": ["TR", "Alternatif", "DropQUIC"],
+    "verifiedOn": []
+  },
+  {
+    "schemaVersion": 1,
+    "id": "tr-alt-5",
+    "name": "TR Alt-5",
+    "description": "1+s split + TLS record bölme ve HTTP modifikasyonu uygulayan alternatif profil.",
+    "ciadpiArgs": ["--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d"],
+    "udp": {
+      "mode": "udp",
+      "dropQuic": false
+    },
+    "dns": {
+      "type": "doh",
+      "server": "cloudflare",
+      "endpoint": "https://1.1.1.1/dns-query",
+      "bootstrapIp": "1.1.1.1"
+    },
+    "tags": ["TR", "Alternatif"],
+    "verifiedOn": []
+  },
+  {
+    "schemaVersion": 1,
+    "id": "tr-alt-6",
+    "name": "TR Alt-6 (Düşük Gecikme)",
+    "description": "Yalnızca 1+s TCP split ve TLS record bölme uygulayan hafif düşük gecikme profili.",
+    "ciadpiArgs": ["--split", "1+s", "--tlsrec", "1+s"],
+    "udp": {
+      "mode": "udp",
+      "dropQuic": false
+    },
+    "dns": {
+      "type": "doh",
+      "server": "cloudflare",
+      "endpoint": "https://1.1.1.1/dns-query",
+      "bootstrapIp": "1.1.1.1"
+    },
+    "tags": ["TR", "Alternatif", "DusukGecikme"],
+    "verifiedOn": []
+  }
+]

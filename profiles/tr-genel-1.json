@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "tr-genel-1",
+  "name": "TR Genel-1 (Varsayılan)",
+  "description": "Türkiye geneli ISS ve mobil hatlar için HTTP başlık + TLS kayıt bölme profili.",
+  "ciadpiArgs": ["--split", "1+s", "--disorder", "3+s", "--tlsrec", "3+s", "--mod-http", "h,d"],
+  "udp": {
+    "mode": "udp",
+    "dropQuic": false
+  },
+  "dns": {
+    "type": "doh",
+    "server": "cloudflare",
+    "endpoint": "https://1.1.1.1/dns-query",
+    "bootstrapIp": "1.1.1.1"
+  },
+  "tags": ["TR", "Genel", "Varsayilan"],
+  "verifiedOn": []
+}

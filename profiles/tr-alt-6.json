@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "tr-alt-6",
+  "name": "TR Alt-6 (Düşük Gecikme)",
+  "description": "Yalnızca 1+s TCP split ve TLS record bölme uygulayan hafif düşük gecikme profili.",
+  "ciadpiArgs": ["--split", "1+s", "--tlsrec", "1+s"],
+  "udp": {
+    "mode": "udp",
+    "dropQuic": false
+  },
+  "dns": {
+    "type": "doh",
+    "server": "cloudflare",
+    "endpoint": "https://1.1.1.1/dns-query",
+    "bootstrapIp": "1.1.1.1"
+  },
+  "tags": ["TR", "Alternatif", "DusukGecikme"],
+  "verifiedOn": []
+}

@@ -1,0 +1,184 @@
+diff --git a/src/hev-socks5-session-udp.c b/src/hev-socks5-session-udp.c
+index 6806f72..8cfe523 100644
+--- a/src/hev-socks5-session-udp.c
++++ b/src/hev-socks5-session-udp.c
+@@ -30,6 +30,8 @@
+ 
+ #include "hev-socks5-session-udp.h"
+ 
++extern volatile int goodtunnel_doh_port;
++
+ typedef struct _HevSocks5UDPFrame HevSocks5UDPFrame;
+ 
+ struct _HevSocks5UDPFrame
+@@ -207,6 +209,7 @@ hev_socks5_session_udp_fwd_b (HevSocks5SessionUDP *self, char *buf,
+         uint16_t port;
+         err_t err;
+         int ret;
++        int doh_redirected = 0;
+ 
+         n = 1;
+         if (!msgv[i].addr || msgv[i].len == 0)
+@@ -217,11 +220,19 @@ hev_socks5_session_udp_fwd_b (HevSocks5SessionUDP *self, char *buf,
+             saddr.type = IPADDR_TYPE_V4;
+             port = self->port;
+         } else {
++            int doh_port;
++
+             ret = hev_socks5_addr_into_lwip (msgv[i].addr, &saddr, &port);
+             if (ret < 0) {
+                 LOG_D ("%p socks5 session udp fwd b addr", self);
+                 return -1;
+             }
++            doh_port = __atomic_load_n (&goodtunnel_doh_port, __ATOMIC_ACQUIRE);
++            if (doh_port > 0 && port == (uint16_t)doh_port &&
++                saddr.type == IPADDR_TYPE_V4 &&
++                ip_2_ip4 (&saddr)->addr == htonl (0x7f000001U)) {
++                doh_redirected = 1;
++            }
+         }
+ 
+         if (gso)
+@@ -237,6 +248,10 @@ hev_socks5_session_udp_fwd_b (HevSocks5SessionUDP *self, char *buf,
+         }
+ 
+         hev_task_mutex_lock (self->mutex);
++        if (doh_redirected && self->pcb && self->pcb->local_port == 53) {
++            saddr = self->pcb->local_ip;
++            port = self->pcb->local_port;
++        }
+         err = udp_sendfrom (self->pcb, b, &saddr, port);
+         hev_task_mutex_unlock (self->mutex);
+ 
+@@ -287,10 +302,21 @@ udp_recv_handler (void *arg, struct udp_pcb *pcb, struct pbuf *p,
+         p = q;
+     }
+ 
+-    res = hev_socks5_addr_from_lwip (&saddr, &pcb->local_ip, pcb->local_port);
+-    if (res < 0) {
+-        pbuf_free (p);
+-        return;
++    int doh_port = __atomic_load_n (&goodtunnel_doh_port, __ATOMIC_ACQUIRE);
++
++    if (pcb->local_port == 53 && doh_port > 0 && doh_port <= 65535) {
++        saddr.atype = HEV_SOCKS5_ADDR_TYPE_IPV4;
++        saddr.ipv4.addr[0] = 127;
++        saddr.ipv4.addr[1] = 0;
++        saddr.ipv4.addr[2] = 0;
++        saddr.ipv4.addr[3] = 1;
++        saddr.ipv4.port = htons ((uint16_t)doh_port);
++    } else {
++        res = hev_socks5_addr_from_lwip (&saddr, &pcb->local_ip, pcb->local_port);
++        if (res < 0) {
++            pbuf_free (p);
++            return;
++        }
+     }
+ 
+     alen = hev_socks5_addr_len (&saddr);
+diff --git a/src/hev-socks5-tunnel.c b/src/hev-socks5-tunnel.c
+index 380bbef..d671836 100644
+--- a/src/hev-socks5-tunnel.c
++++ b/src/hev-socks5-tunnel.c
+@@ -55,6 +55,9 @@ enum
+     SYNC_STOP = 1 << 3,
+ };
+ 
++volatile int goodtunnel_drop_quic = 0;
++volatile int goodtunnel_doh_port = 0;
++
+ static int run;
+ static atomic_int tsync;
+ 
+@@ -103,8 +106,8 @@ netif_output_handler (struct netif *netif, struct pbuf *p)
+         return ERR_IF;
+     }
+ 
+-    stat_rx_packets++;
+-    stat_rx_bytes += s;
++    __atomic_fetch_add (&stat_rx_packets, 1, __ATOMIC_RELAXED);
++    __atomic_fetch_add (&stat_rx_bytes, (size_t)s, __ATOMIC_RELAXED);
+ 
+     return ERR_OK;
+ }
+@@ -437,12 +440,34 @@ lwip_io_task_entry (void *data)
+         if (!buf)
+             continue;
+ 
+-        stat_tx_packets++;
+-        stat_tx_bytes += buf->tot_len;
++        __atomic_fetch_add (&stat_tx_packets, 1, __ATOMIC_RELAXED);
++        __atomic_fetch_add (&stat_tx_bytes, buf->tot_len, __ATOMIC_RELAXED);
+ 
+         buf = tunnel_compact_pbuf (buf);
+ 
+         data = buf->payload;
++        if (READ_ONCE (goodtunnel_drop_quic)) {
++            if (buf->len >= 28 && (data[0] >> 4) == 4 && buf->tot_len >= 28 &&
++                data[9] == IP_PROTO_UDP) {
++                unsigned int ihl = (data[0] & 0x0F) * 4;
++                if (ihl >= 20 && buf->tot_len >= ihl + 8 &&
++                    buf->len >= ihl + 8) {
++                    uint16_t dst_port =
++                        ((uint16_t)data[ihl + 2] << 8) | data[ihl + 3];
++                    if (dst_port == 443) {
++                        pbuf_free (buf);
++                        continue;
++                    }
++                }
++            } else if (buf->len >= 48 && (data[0] >> 4) == 6 &&
++                       buf->tot_len >= 48 && data[6] == IP_PROTO_UDP) {
++                uint16_t dst_port = ((uint16_t)data[42] << 8) | data[43];
++                if (dst_port == 443) {
++                    pbuf_free (buf);
++                    continue;
++                }
++            }
++        }
+         if ((data[0] >> 4) == 4 ? (data[9] == IP_PROTO_UDP) :
+                                   (data[6] == IP_PROTO_UDP))
+             i++;
+@@ -864,10 +889,10 @@ retry:
+     gateway_fini ();
+     tunnel_fini ();
+ 
+-    stat_tx_packets = 0;
+-    stat_rx_packets = 0;
+-    stat_tx_bytes = 0;
+-    stat_rx_bytes = 0;
++    __atomic_store_n (&stat_tx_packets, 0, __ATOMIC_RELEASE);
++    __atomic_store_n (&stat_rx_packets, 0, __ATOMIC_RELEASE);
++    __atomic_store_n (&stat_tx_bytes, 0, __ATOMIC_RELEASE);
++    __atomic_store_n (&stat_rx_bytes, 0, __ATOMIC_RELEASE);
+ }
+ 
+ int
+@@ -912,7 +937,8 @@ retry:
+         if (!(res & SYNC_SENT)) {
+             res = hev_task_io_write (event_fds[1], &res, 1, hev_task_io_nowait,
+                                      NULL);
+-            assert (res > 0 && "socks5 tunnel write event");
++            if (res <= 0)
++                LOG_W ("socks5 tunnel write event failed");
+         }
+     } else {
+         atomic_fetch_or (&tsync, SYNC_STOP);
+@@ -928,14 +954,14 @@ hev_socks5_tunnel_stats (size_t *tx_packets, size_t *tx_bytes,
+     LOG_D ("socks5 tunnel stats");
+ 
+     if (tx_packets)
+-        *tx_packets = stat_tx_packets;
++        *tx_packets = __atomic_load_n (&stat_tx_packets, __ATOMIC_ACQUIRE);
+ 
+     if (tx_bytes)
+-        *tx_bytes = stat_tx_bytes;
++        *tx_bytes = __atomic_load_n (&stat_tx_bytes, __ATOMIC_ACQUIRE);
+ 
+     if (rx_packets)
+-        *rx_packets = stat_rx_packets;
++        *rx_packets = __atomic_load_n (&stat_rx_packets, __ATOMIC_ACQUIRE);
+ 
+     if (rx_bytes)
+-        *rx_bytes = stat_rx_bytes;
++        *rx_bytes = __atomic_load_n (&stat_rx_bytes, __ATOMIC_ACQUIRE);
+ }

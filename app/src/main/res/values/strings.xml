@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GoodTunnel</string>
+    <string name="vpn_notification_channel_name">GoodTunnel VPN Durumu</string>
+    <string name="vpn_notification_channel_desc">Aktif yerel DPI tünel bağlantısı hakkında bildirim gösterir</string>
+    <string name="vpn_notification_title_connecting">Tünel başlatılıyor…</string>
+    <string name="vpn_notification_title_connected">GoodTunnel Bağlı</string>
+    <string name="vpn_notification_text_connected">Aktif profil: %1$s · DNS: %2$s</string>
+    <string name="vpn_notification_action_stop">Bağlantıyı Kes</string>
+    <string name="vpn_error_another_vpn_active">Cihazda başka bir VPN etkin. Android aynı anda yalnızca tek VPN bağlantısına izin verir.</string>
+    <string name="vpn_error_native_not_loaded">Yerel ağ motoru yüklenemedi. Lütfen uygulamayı yeniden başlatın veya uyumlu APK kullanın.</string>
+    <string name="vpn_error_tun_establish_failed">VPN tünel arayüzü (TUN) oluşturulamadı.</string>
+    <string name="vpn_error_proxy_start_failed">Yerel DPI proxy motoru başlatılamadı (kod: %1$d).</string>
+    <string name="vpn_error_tunnel_start_failed">TUN-SOCKS5 köprüsü başlatılamadı (kod: %1$d).</string>
+    <string name="vpn_error_profile_not_found">Seçilen DPI profili bulunamadı.</string>
+    <string name="selector_ip_udp_block_warning">Bu alan adı veya hizmet IP/UDP seviyesinde engelli olabilir. Yerel DPI ayrıştırma tek başına erişim açamayabilir.</string>
+</resources>

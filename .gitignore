@@ -1,0 +1,40 @@
+# Android / Gradle / Kotlin
+*.iml
+.gradle/
+.kotlin/
+/local.properties
+/.idea/
+/.vscode/
+.DS_Store
+Thumbs.db
+/build/
+/app/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+app/.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.hprof
+*.log
+*.tmp
+
+# Keystores / Secrets / Signing
+*.jks
+*.keystore
+*.p12
+*.pem
+keystore.properties
+google-services.json
+
+# Yerel referans Windows ikilileri
+DPI/
+dpi/
+
+# Geliştirici araç önbellekleri ve dahili araştırma dökümanları
+graphify-out/
+Docs/*.pdf
+Docs/*.docx
+Docs/07_PROMPT.md

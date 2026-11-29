@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "tr-alt-2",
+  "name": "TR Alt-2",
+  "description": "TLS record bölme olmadan split + disorder + HTTP modifikasyonu uygulayan alternatif profil.",
+  "ciadpiArgs": ["--split", "1+s", "--disorder", "3+s", "--mod-http", "h,d"],
+  "udp": {
+    "mode": "udp",
+    "dropQuic": false
+  },
+  "dns": {
+    "type": "doh",
+    "server": "quad9",
+    "endpoint": "https://9.9.9.9/dns-query",
+    "bootstrapIp": "9.9.9.9"
+  },
+  "tags": ["TR", "Alternatif"],
+  "verifiedOn": []
+}

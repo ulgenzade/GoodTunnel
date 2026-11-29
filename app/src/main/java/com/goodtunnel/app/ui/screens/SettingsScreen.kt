@@ -1,0 +1,1094 @@
+package com.goodtunnel.app.ui.screens
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.goodtunnel.app.dns.DohPreset
+import com.goodtunnel.app.profile.SplitTunnelMode
+import com.goodtunnel.app.ui.AppCategory
+import com.goodtunnel.app.ui.InstalledAppInfo
+import com.goodtunnel.app.ui.MainUiState
+import com.goodtunnel.app.ui.theme.EmeraldConnected
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SettingsScreen(
+    uiState: MainUiState,
+    contentPadding: PaddingValues,
+    onSelectDnsPreset: (String) -> Unit,
+    onAddDisallowedPackage: (String) -> Unit,
+    onRemoveDisallowedPackage: (String) -> Unit,
+    onExportProfiles: () -> Unit,
+    onDismissExportPreview: () -> Unit,
+    onImportProfiles: (String) -> Unit,
+    onShowMessage: (String) -> Unit,
+    onSplitTunnelModeChange: (SplitTunnelMode) -> Unit = {},
+    onLoadInstalledApps: () -> Unit = {},
+    onAutoSwitchChange: (Boolean) -> Unit = {},
+    onUseProfileDnsChange: (Boolean) -> Unit = {},
+    onClearNetworkCache: () -> Unit = {},
+    onAutoStartOnBootChange: (Boolean) -> Unit = {},
+    onAddBypassDomain: (String) -> Unit = {},
+    onRemoveBypassDomain: (String) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    @Suppress("DEPRECATION")
+    val clipboardManager = LocalClipboardManager.current
+
+    var packageInput by rememberSaveable { mutableStateOf("") }
+    var bypassDomainInput by rememberSaveable { mutableStateOf("") }
+    var showImportDialog by rememberSaveable { mutableStateOf(false) }
+    var importJsonInput by rememberSaveable { mutableStateOf("") }
+    var showAppsPickerDialog by rememberSaveable { mutableStateOf(false) }
+    var isIgnoringBatteryOptimizations by remember {
+        mutableStateOf(isBatteryOptimizationIgnored(context))
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        isIgnoringBatteryOptimizations = isBatteryOptimizationIgnored(context)
+    }
+
+    val openJsonFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.onSuccess { text ->
+                if (!text.isNullOrBlank()) {
+                    importJsonInput = text
+                    showImportDialog = true
+                } else {
+                    onShowMessage("Seçilen dosya boş görünüyor.")
+                }
+            }.onFailure {
+                onShowMessage("Dosya okunamadı: ${it.localizedMessage ?: "Bilinmeyen hata"}")
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(contentPadding)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = "Ayarlar",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Text(
+                text = "DNS çözümleme, uygulama dışlama ve profil yedekleme tercihleri.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        // Şifreli DNS (DoH) Seçimi
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Şifreli DNS (DoH)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "DNS tabanlı engellemeleri ve DNS zehirlenmesini önlemek için şifreli DNS (HTTPS üzerinden DNS) çözümleyicisi seçin.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                uiState.selectedProfile?.let { profile ->
+                    Text(
+                        text = "Seçili profil DNS'i: ${profile.dns.type.uppercase()} • ${profile.dns.server}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onUseProfileDnsChange(!uiState.useProfileDns) }
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Profil DNS'ini Önceliklendir",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Açıkken seçili profilin kendi DoH ayarı genel önayarın yerine kullanılır.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = uiState.useProfileDns,
+                        onCheckedChange = onUseProfileDnsChange
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                DohPreset.entries.forEach { preset ->
+                    val selected = preset.id == uiState.selectedDnsPresetId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectDnsPreset(preset.id) }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = selected,
+                            onClick = { onSelectDnsPreset(preset.id) }
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = preset.displayName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "DoH: ${preset.dohUrl}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Split Tunneling — Uygulama Seçimi / Dışlama
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Split Tunneling (Bölünmüş Tünelleme)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    val modes = listOf(
+                        SplitTunnelMode.EXCLUDE to "Dışla (Hariç Tut)",
+                        SplitTunnelMode.INCLUDE to "Yalnızca Seçilenler"
+                    )
+                    modes.forEachIndexed { index, (mode, label) ->
+                        SegmentedButton(
+                            selected = uiState.splitTunnelMode == mode,
+                            onClick = { onSplitTunnelModeChange(mode) },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size)
+                        ) {
+                            Text(
+                                text = label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = when (uiState.splitTunnelMode) {
+                        SplitTunnelMode.EXCLUDE ->
+                            "Listelenen uygulamalar VPN tüneli dışında tutulur. Değişiklikler yeniden bağlanınca uygulanır."
+                        SplitTunnelMode.INCLUDE ->
+                            "Yalnızca listelenen uygulamaların trafiği VPN tünelinden geçirilir. Değişiklikler yeniden bağlanınca uygulanır."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                FilledTonalButton(
+                    onClick = {
+                        onLoadInstalledApps()
+                        showAppsPickerDialog = true
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Uygulama Seç (${uiState.disallowedPackages.size} seçili)")
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = packageInput,
+                        onValueChange = { packageInput = it },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        label = { Text("Paket adı") },
+                        placeholder = { Text("ör. com.garanti.cepsubesi") }
+                    )
+                    Button(
+                        onClick = {
+                            val trimmed = packageInput.trim()
+                            onAddDisallowedPackage(packageInput)
+                            if (trimmed.isNotEmpty() && trimmed.contains('.') && !trimmed.contains(' ')) {
+                                packageInput = ""
+                            }
+                        }
+                    ) {
+                        Text("Ekle")
+                    }
+                }
+
+                if (uiState.disallowedPackages.isEmpty()) {
+                    Text(
+                        text = when (uiState.splitTunnelMode) {
+                            SplitTunnelMode.EXCLUDE ->
+                                "Dışlanan uygulama yok — cihazdaki tüm uygulamaların trafiği tünelden geçirilir."
+                            SplitTunnelMode.INCLUDE ->
+                                "Henüz uygulama seçilmedi — yalnızca seçilenler modunda kullanmak için uygulama ekleyin."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    val sortedPackages = remember(uiState.disallowedPackages) {
+                        uiState.disallowedPackages.sorted()
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        sortedPackages.forEach { pkg ->
+                            InputChip(
+                                selected = true,
+                                onClick = { onRemoveDisallowedPackage(pkg) },
+                                label = {
+                                    Text(
+                                        text = "$pkg  ✕",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Akıllı Ağ Geçişi (Smart Roaming)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Akıllı Ağ Geçişi (Smart Roaming)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onAutoSwitchChange(!uiState.autoSwitchOnNetworkChange) }
+                        .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Ağ Değişiminde Otomatik Geçiş",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Wi-Fi ve mobil veri arasında geçiş yapıldığında o ağ için en iyi bilinen profile otomatik geçer.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = uiState.autoSwitchOnNetworkChange,
+                        onCheckedChange = onAutoSwitchChange
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onClearNetworkCache,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Ağ Profil Önbelleğini Temizle")
+                }
+            }
+        }
+
+        // Domain Bazlı DPI İstisnaları (Hostlist Bypass)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Domain Bazlı DPI İstisnaları (Hostlist Bypass)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Banka, e-Devlet gibi siteleri DPI ayrıştırmasından hariç tutun. Buradaki alan adları yerel tünelin DPI parçalama işleminden muaf tutulur.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = bypassDomainInput,
+                        onValueChange = { bypassDomainInput = it },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        label = { Text("Alan adı") },
+                        placeholder = { Text("ör. turkiye.gov.tr") }
+                    )
+                    Button(
+                        onClick = {
+                            val trimmed = bypassDomainInput.trim()
+                            onAddBypassDomain(bypassDomainInput)
+                            if (trimmed.isNotEmpty() && trimmed.contains('.') && !trimmed.contains(' ')) {
+                                bypassDomainInput = ""
+                            }
+                        }
+                    ) {
+                        Text("Ekle")
+                    }
+                }
+
+                if (uiState.bypassDomains.isEmpty()) {
+                    Text(
+                        text = "Henüz hariç tutulan alan adı eklenmedi.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    val sortedBypassDomains = remember(uiState.bypassDomains) {
+                        uiState.bypassDomains.sorted()
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        sortedBypassDomains.forEach { domain ->
+                            InputChip(
+                                selected = true,
+                                onClick = { onRemoveBypassDomain(domain) },
+                                label = {
+                                    Text(
+                                        text = "$domain  ✕",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Sistem & Pil Yönetimi
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Sistem & Pil Yönetimi",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onAutoStartOnBootChange(!uiState.autoStartOnBoot) }
+                        .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Cihaz Açılışında Otomatik Başlat",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Telefon yeniden başlatıldığında son seçili profil ile VPN bağlantısını otomatik başlatır.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = uiState.autoStartOnBoot,
+                        onCheckedChange = onAutoStartOnBootChange
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Pil Optimizasyonu",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (isIgnoringBatteryOptimizations) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = EmeraldConnected.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, EmeraldConnected.copy(alpha = 0.45f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    modifier = Modifier.size(8.dp),
+                                    shape = CircleShape,
+                                    color = EmeraldConnected
+                                ) {}
+                                Text(
+                                    text = "Pil Optimizasyonu Muaf",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = EmeraldConnected
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (!isIgnoringBatteryOptimizations) {
+                    Text(
+                        text = "Arka plan pil kısıtlamaları aktifken VPN servisi uyku modunda durdurulabilir. Kesintisiz bağlantı için pil optimizasyonunu kapatın.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                            try {
+                                context.startActivity(intent)
+                            } catch (_: ActivityNotFoundException) {
+                                onShowMessage("Pil optimizasyonu ayarları bu cihazda açılamadı.")
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Pil Kısıtlamasını Kaldır")
+                    }
+                }
+            }
+        }
+
+        // Profil JSON İçe / Dışa Aktarma
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Profil JSON İçe / Dışa Aktarma",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Topluluk profillerini veya özel yapılandırmalarınızı JSON formatında paylaşın ya da içeri aktarın.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onExportProfiles,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("JSON Dışa Aktar")
+                    }
+                    Button(
+                        onClick = { showImportDialog = true },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("JSON İçe Aktar")
+                    }
+                }
+
+                TextButton(
+                    onClick = {
+                        openJsonFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    }
+                ) {
+                    Text("Cihazdan .json dosyası seç")
+                }
+            }
+        }
+
+        // Gizlilik ve Telemetrisiz Beyan
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+            ),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Gizlilik Beyanı — Telemetri Yok",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "GoodTunnel tamamen cihazınızda yerel olarak çalışır. Uzak VPN sunucusu yoktur, analitik veya telemetri toplamaz, tarama içeriğini ve tam URL'leri loglamaz.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    }
+
+    // Dışa Aktarılan JSON Önizleme Dialogu
+    val exportedJson = uiState.exportedJsonPreview
+    if (exportedJson != null) {
+        AlertDialog(
+            onDismissRequest = onDismissExportPreview,
+            title = { Text("Dışa Aktarılan Profiller (JSON)") },
+            text = {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 280.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Text(
+                        text = exportedJson,
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(12.dp),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        clipboardManager.setText(AnnotatedString(exportedJson))
+                        onShowMessage("Profil JSON'u panoya kopyalandı.")
+                        onDismissExportPreview()
+                    }
+                ) {
+                    Text("Kopyala")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "GoodTunnel Profilleri")
+                                putExtra(Intent.EXTRA_TEXT, exportedJson)
+                            }
+                            try {
+                                context.startActivity(
+                                    Intent.createChooser(shareIntent, "Profilleri Paylaş")
+                                )
+                            } catch (_: ActivityNotFoundException) {
+                                clipboardManager.setText(AnnotatedString(exportedJson))
+                                onShowMessage("Paylaşım uygulaması bulunamadı; JSON panoya kopyalandı.")
+                            }
+                        }
+                    ) {
+                        Text("Paylaş")
+                    }
+                    TextButton(onClick = onDismissExportPreview) {
+                        Text("Kapat")
+                    }
+                }
+            }
+        )
+    }
+
+    // JSON İçe Aktarma Dialogu
+    if (showImportDialog) {
+        AlertDialog(
+            onDismissRequest = { showImportDialog = false },
+            title = { Text("Profil JSON İçe Aktar") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Profil JSON içeriğini aşağıya yapıştırın:",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = importJsonInput,
+                        onValueChange = { importJsonInput = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 140.dp, max = 260.dp),
+                        textStyle = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        placeholder = { Text("[{\"id\": \"...\", \"name\": \"...\"}]") }
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onImportProfiles(importJsonInput)
+                        showImportDialog = false
+                    }
+                ) {
+                    Text("İçe Aktar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showImportDialog = false }) {
+                    Text("İptal")
+                }
+            }
+        )
+    }
+
+    if (showAppsPickerDialog) {
+        InstalledAppsPickerDialog(
+            installedApps = uiState.installedApps,
+            isLoading = uiState.isLoadingInstalledApps,
+            selectedPackages = uiState.disallowedPackages,
+            splitTunnelMode = uiState.splitTunnelMode,
+            onToggleApp = { packageName, shouldSelect ->
+                if (shouldSelect) {
+                    onAddDisallowedPackage(packageName)
+                } else {
+                    onRemoveDisallowedPackage(packageName)
+                }
+            },
+            onDismiss = { showAppsPickerDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun InstalledAppsPickerDialog(
+    installedApps: List<InstalledAppInfo>,
+    isLoading: Boolean = false,
+    selectedPackages: Set<String>,
+    splitTunnelMode: SplitTunnelMode,
+    onToggleApp: (packageName: String, select: Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var showSystemApps by rememberSaveable { mutableStateOf(false) }
+    var selectedCategory by rememberSaveable { mutableStateOf(AppCategory.ALL) }
+
+    val filteredApps = remember(installedApps, searchQuery, showSystemApps, selectedCategory) {
+        val q = searchQuery.trim()
+        installedApps.filter { app ->
+            val passesSystem = showSystemApps || !app.isSystemApp
+            val passesCategory = selectedCategory == AppCategory.ALL || app.category == selectedCategory
+            val passesQuery = q.isEmpty() ||
+                app.label.contains(q, ignoreCase = true) ||
+                app.packageName.contains(q, ignoreCase = true)
+            passesSystem && passesCategory && passesQuery
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = when (splitTunnelMode) {
+                        SplitTunnelMode.EXCLUDE -> "Tünel Dışı Uygulamalar"
+                        SplitTunnelMode.INCLUDE -> "Tünellenecek Uygulamalar"
+                    }
+                )
+                Text(
+                    text = "${filteredApps.size} uygulama • ${selectedPackages.size} seçili",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Uygulama veya paket ara") }
+                )
+
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(
+                        items = AppCategory.entries,
+                        key = { it.name }
+                    ) { category ->
+                        FilterChip(
+                            selected = selectedCategory == category,
+                            onClick = { selectedCategory = category },
+                            label = {
+                                Text(
+                                    text = category.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
+                            }
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showSystemApps = !showSystemApps },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Sistem uygulamalarını göster",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Switch(
+                        checked = showSystemApps,
+                        onCheckedChange = { showSystemApps = it }
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                if (isLoading) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                    )
+                }
+
+                when {
+                    installedApps.isEmpty() && isLoading -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(160.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                                Text(
+                                    text = "Kurulu uygulamalar yükleniyor...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    installedApps.isEmpty() -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(120.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Gösterilecek uygulama bulunamadı.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    filteredApps.isEmpty() -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(120.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Aramayla eşleşen uygulama bulunamadı.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 180.dp, max = 340.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            items(
+                                items = filteredApps,
+                                key = { it.packageName },
+                                contentType = { "installed_app" }
+                            ) { app ->
+                                val checked = app.packageName in selectedPackages
+                                val iconBitmap = remember(app.packageName) {
+                                    runCatching {
+                                        context.packageManager
+                                            .getApplicationIcon(app.packageName)
+                                            .toBitmap(width = 72, height = 72)
+                                            .asImageBitmap()
+                                    }.getOrNull()
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onToggleApp(app.packageName, !checked) }
+                                        .padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (iconBitmap != null) {
+                                        Image(
+                                            bitmap = iconBitmap,
+                                            contentDescription = null,
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Android,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = app.label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = app.packageName,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = FontFamily.Monospace
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = { isChecked ->
+                                            onToggleApp(app.packageName, isChecked)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) {
+                Text("Tamam")
+            }
+        }
+    )
+}
+
+private fun isBatteryOptimizationIgnored(context: Context): Boolean {
+    val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    return powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
+}

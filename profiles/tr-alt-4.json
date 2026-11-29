@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "tr-alt-4",
+  "name": "TR Alt-4 (QUIC Korumalı)",
+  "description": "Split + disorder + HTTP modifikasyonu ile birlikte QUIC (UDP/443) düşürme etkin alternatif.",
+  "ciadpiArgs": ["--split", "1+s", "--disorder", "3+s", "--mod-http", "h,d"],
+  "udp": {
+    "mode": "udp",
+    "dropQuic": true
+  },
+  "dns": {
+    "type": "doh",
+    "server": "adguard",
+    "endpoint": "https://94.140.14.14/dns-query",
+    "bootstrapIp": "94.140.14.14"
+  },
+  "tags": ["TR", "Alternatif", "DropQUIC"],
+  "verifiedOn": []
+}

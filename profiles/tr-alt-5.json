@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "tr-alt-5",
+  "name": "TR Alt-5",
+  "description": "1+s split + TLS record bölme ve HTTP modifikasyonu uygulayan alternatif profil.",
+  "ciadpiArgs": ["--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d"],
+  "udp": {
+    "mode": "udp",
+    "dropQuic": false
+  },
+  "dns": {
+    "type": "doh",
+    "server": "cloudflare",
+    "endpoint": "https://1.1.1.1/dns-query",
+    "bootstrapIp": "1.1.1.1"
+  },
+  "tags": ["TR", "Alternatif"],
+  "verifiedOn": []
+}

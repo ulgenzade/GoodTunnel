@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "tr-superonline",
+  "name": "TR Superonline",
+  "description": "Superonline fiber/ev interneti için önerilen temel TCP/TLS ayrıştırma profili.",
+  "ciadpiArgs": ["--disorder", "3+s", "--tlsrec", "3+s"],
+  "udp": {
+    "mode": "udp",
+    "dropQuic": false
+  },
+  "dns": {
+    "type": "doh",
+    "server": "cloudflare",
+    "endpoint": "https://1.1.1.1/dns-query",
+    "bootstrapIp": "1.1.1.1"
+  },
+  "tags": ["TR", "Superonline"],
+  "verifiedOn": []
+}

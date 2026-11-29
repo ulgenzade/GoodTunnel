@@ -1,0 +1,1803 @@
+package com.goodtunnel.app.ui.screens
+
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.goodtunnel.app.diagnostics.DiagnosticEvent
+import com.goodtunnel.app.diagnostics.LeakTestItem
+import com.goodtunnel.app.diagnostics.LeakTestResult
+import com.goodtunnel.app.diagnostics.SpeedTestPhase
+import com.goodtunnel.app.diagnostics.SpeedTestResult
+import com.goodtunnel.app.dns.LiveDnsEntry
+import com.goodtunnel.app.profile.DpiProfile
+import com.goodtunnel.app.selector.ProfileEvaluation
+import com.goodtunnel.app.selector.SmartProfileSelector
+import com.goodtunnel.app.selector.TargetProbeResult
+import com.goodtunnel.app.ui.GoodTunnelIcons
+import com.goodtunnel.app.ui.MainUiState
+import com.goodtunnel.app.ui.theme.EmeraldConnectedBright
+import com.goodtunnel.app.vpn.VpnState
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DiagnosticsScreen(
+    uiState: MainUiState,
+    contentPadding: PaddingValues,
+    onRunProbeTest: () -> Unit,
+    onRunAllProfilesScan: () -> Unit,
+    onApplyProfile: (String) -> Unit,
+    onAddCustomDomain: (String) -> Unit,
+    onRemoveCustomDomain: (String) -> Unit,
+    onStartSpeedTest: () -> Unit,
+    onCancelSpeedTest: () -> Unit,
+    onApplyAndConnectProfile: (DpiProfile) -> Unit,
+    onRunLeakTest: () -> Unit = {},
+    onCancelStrategyScan: () -> Unit = {},
+    onScanAndAutoConnect: () -> Unit = {},
+    onExportDiagnostics: () -> String = { "" },
+    onShowMessage: (String) -> Unit = {},
+    onClearLiveDns: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    @Suppress("DEPRECATION")
+    val clipboardManager = LocalClipboardManager.current
+    val timeFormatter = remember {
+        SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+    }
+    val reversedEvents = remember(uiState.diagnosticEvents) {
+        uiState.diagnosticEvents.asReversed()
+    }
+    var domainInput by rememberSaveable { mutableStateOf("") }
+    var isProbeListExpanded by rememberSaveable { mutableStateOf(false) }
+    var isLiveDnsExpanded by rememberSaveable { mutableStateOf(false) }
+    val passedProbeCount = remember(uiState.probeResults) {
+        uiState.probeResults.count { it.reachable }
+    }
+    val failedProbes = remember(uiState.probeResults) {
+        uiState.probeResults.filter { !it.reachable }
+    }
+    val isVpnActive = uiState.vpnState is VpnState.Connected || uiState.vpnState is VpnState.Connecting
+    val isVpnConnected = uiState.vpnState is VpnState.Connected
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = contentPadding.calculateTopPadding() + 8.dp,
+            bottom = contentPadding.calculateBottomPadding() + 16.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item(key = "diag_header", contentType = "header") {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Tanılama ve Probe Testi",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "Gizlilik güvenli canlı olay akışı — trafik içeriği ve tam URL'ler asla loglanmaz.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        // Hız Testi (Speedtest) Kartı
+        item(key = "speed_test_card", contentType = "speed_test") {
+            SpeedTestCard(
+                speedTestResult = uiState.speedTestResult,
+                isRunning = uiState.isRunningSpeedTest,
+                isVpnConnected = isVpnConnected,
+                onStart = onStartSpeedTest,
+                onCancel = onCancelSpeedTest
+            )
+        }
+
+        // DNS & IPv6 Sızıntı Testi Kartı
+        item(key = "leak_test_card", contentType = "leak_test") {
+            LeakTestCard(
+                leakTestResult = uiState.leakTestResult,
+                isRunning = uiState.isLeakTestRunning,
+                onRunLeakTest = onRunLeakTest
+            )
+        }
+
+        // Canlı Şifreli DNS (DoH) Monitörü (RAM-Only Accordion)
+        item(key = "live_dns_monitor_card", contentType = "live_dns_monitor") {
+            LiveDnsMonitorCard(
+                entries = uiState.liveDnsEntries,
+                isExpanded = isLiveDnsExpanded,
+                onToggleExpand = { isLiveDnsExpanded = !isLiveDnsExpanded },
+                onClear = onClearLiveDns
+            )
+        }
+
+        // BTK Engelli Site & Strateji Ping Testi Kontrol Kartı
+        item(key = "probe_control", contentType = "probe_control") {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "BTK Engelli Site & Strateji Testi",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (isVpnActive) {
+                                "Hızlı ping aktif tünel üzerinden çalışır. Tümünü Tara veya Tara & Otomatik Bağlan seçildiğinde VPN geçici olarak durdurulup tüm profiller taranır."
+                            } else {
+                                "Tüm profilleri sırayla test edip operatörünüzde en iyi çalışan VPN profilini otomatik bulun."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Aktif/Son Profil: ${uiState.lastTestedProfileName ?: uiState.selectedProfile?.name ?: "Seçilmedi"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onRunProbeTest,
+                            enabled = !uiState.isTestingProfile && !uiState.isScanningAllProfiles && uiState.selectedProfile != null,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        ) {
+                            if (uiState.isTestingProfile) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Test...", maxLines = 1)
+                            } else {
+                                Text("Hızlı Ping", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onRunAllProfilesScan,
+                            enabled = !uiState.isScanningAllProfiles && !uiState.isTestingProfile && uiState.profiles.isNotEmpty(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (uiState.isScanningAllProfiles) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Taranıyor...", maxLines = 1)
+                            } else {
+                                Text("Tümünü Tara", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+
+                    if (uiState.isScanningAllProfiles) {
+                        OutlinedButton(
+                            onClick = onCancelStrategyScan,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f))
+                        ) {
+                            Text("İptal", maxLines = 1)
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = onScanAndAutoConnect,
+                            enabled = !uiState.isTestingProfile && uiState.profiles.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Tara & Otomatik Bağlan", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = uiState.isScanningAllProfiles,
+                        enter = expandVertically(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        ) + fadeIn(animationSpec = tween(200)),
+                        exit = shrinkVertically(
+                            animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                        ) + fadeOut(animationSpec = tween(150))
+                    ) {
+                        val scanTargetProgress = if (uiState.scanTotalSteps > 0 && uiState.scanCurrentStep > 0) {
+                            (uiState.scanCurrentStep.toFloat() / uiState.scanTotalSteps.toFloat()).coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                        val animatedScanProgress by animateFloatAsState(
+                            targetValue = scanTargetProgress,
+                            animationSpec = tween(180),
+                            label = "scan_progress"
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (uiState.scanTotalSteps > 0 && uiState.scanCurrentStep > 0) {
+                                LinearProgressIndicator(
+                                    progress = { animatedScanProgress },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            } else {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                            uiState.scanProgressText?.takeIf { it.isNotBlank() }?.let { progressText ->
+                                Text(
+                                    text = progressText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Özel Test Siteleri",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = domainInput,
+                                onValueChange = { domainInput = it },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                                label = { Text("Özel domain (ör. eksisozluk.com)") }
+                            )
+                            Button(
+                                onClick = {
+                                    onAddCustomDomain(domainInput)
+                                    if (SmartProfileSelector.normalizeDomain(domainInput) != null) {
+                                        domainInput = ""
+                                    }
+                                },
+                                enabled = domainInput.isNotBlank() && !uiState.isScanningAllProfiles && !uiState.isTestingProfile
+                            ) {
+                                Text("Ekle")
+                            }
+                        }
+
+                        if (uiState.customTestDomains.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                uiState.customTestDomains.forEach { domain ->
+                                    InputChip(
+                                        selected = true,
+                                        onClick = { onRemoveCustomDomain(domain) },
+                                        enabled = !uiState.isScanningAllProfiles && !uiState.isTestingProfile,
+                                        label = {
+                                            Text(
+                                                text = "$domain  ✕",
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Strateji Tarama Sonuçları
+        if (uiState.strategyEvaluations.isNotEmpty()) {
+            item(key = "strategy_section_title", contentType = "section_title") {
+                Text(
+                    text = "Strateji Tarama Sonuçları (${uiState.strategyEvaluations.size} profil)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+
+            items(
+                items = uiState.strategyEvaluations,
+                key = { eval -> "strategy_eval_${eval.profile.id}" },
+                contentType = { "strategy_evaluation" }
+            ) { eval ->
+                StrategyEvaluationCard(
+                    eval = eval,
+                    isRecommended = uiState.recommendedProfileId == eval.profile.id,
+                    isSelected = uiState.selectedProfile?.id == eval.profile.id,
+                    onApply = { onApplyProfile(eval.profile.id) },
+                    onApplyAndConnect = { onApplyAndConnectProfile(eval.profile) }
+                )
+            }
+        }
+
+        // Dürüst IP/UDP Engel Uyarısı (herhangi bir probe başarısız olduğunda)
+        item(key = "ip_udp_honest_warning", contentType = "warning_card") {
+            AnimatedVisibility(
+                visible = uiState.hasProbeFailure || uiState.isLikelyIpOrUdpBlocked,
+                enter = expandVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ) + fadeIn(animationSpec = tween(220)),
+                exit = shrinkVertically(
+                    animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                ) + fadeOut(animationSpec = tween(160))
+            ) {
+                HonestBlockWarningCard(
+                    allFailed = uiState.allProbesFailed,
+                    summary = uiState.selectorSummary
+                )
+            }
+        }
+
+        // Probe Sonuçları (Açılır-Kapanır)
+        if (uiState.probeResults.isNotEmpty()) {
+            item(key = "probe_summary_header", contentType = "probe_summary") {
+                ProbeSummaryHeaderCard(
+                    passed = passedProbeCount,
+                    total = uiState.probeResults.size,
+                    failedProbes = failedProbes,
+                    isExpanded = isProbeListExpanded,
+                    onToggleExpand = { isProbeListExpanded = !isProbeListExpanded }
+                )
+            }
+
+            item(key = "probe_results_expandable", contentType = "probe_results_list") {
+                AnimatedVisibility(
+                    visible = isProbeListExpanded,
+                    enter = expandVertically(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    ) + fadeIn(animationSpec = tween(220)),
+                    exit = shrinkVertically(
+                        animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                    ) + fadeOut(animationSpec = tween(160))
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        uiState.probeResults.forEach { probe ->
+                            ProbeResultRow(probe = probe)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Canlı Olay Akışı Başlığı
+        item(key = "events_section_title", contentType = "section_title") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Canlı Sistem Olayları",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "${reversedEvents.size} kayıt",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val report = onExportDiagnostics()
+                        if (report.isBlank()) {
+                            onShowMessage("Dışa aktarılacak tanılama verisi bulunamadı.")
+                            return@OutlinedButton
+                        }
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "GoodTunnel Tanılama Raporu")
+                            putExtra(Intent.EXTRA_TEXT, report)
+                        }
+                        try {
+                            context.startActivity(
+                                Intent.createChooser(shareIntent, "Tanılama Raporunu Paylaş")
+                            )
+                        } catch (_: ActivityNotFoundException) {
+                            clipboardManager.setText(AnnotatedString(report))
+                            onShowMessage("Paylaşım uygulaması bulunamadı; rapor panoya kopyalandı.")
+                        }
+                    },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text("Raporu Paylaş", maxLines = 1)
+                }
+            }
+        }
+
+        if (reversedEvents.isEmpty()) {
+            item(key = "events_empty", contentType = "empty") {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Text(
+                        text = "Henüz tanılama olayı kaydedilmedi. VPN başlatıldığında veya profil test edildiğinde olaylar burada canlı akacaktır.",
+                        modifier = Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            items(
+                items = reversedEvents,
+                key = { ev -> ev.id },
+                contentType = { "diagnostic_event" }
+            ) { event ->
+                DiagnosticEventCard(
+                    event = event,
+                    formattedTime = timeFormatter.format(Date(event.timestampMs))
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HonestBlockWarningCard(
+    allFailed: Boolean,
+    summary: String?
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f))
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Icon(
+                imageVector = GoodTunnelIcons.Warning,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.size(22.dp)
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Bu alan adı IP/UDP seviyesinde engelli olabilir.",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+                Text(
+                    text = summary ?: if (allFailed) {
+                        "Test edilen hedeflerin tamamına ulaşılamadı. Farklı bir operatör profili seçmeyi deneyin; ancak hedef IP veya UDP portları doğrudan engellendiyse yerel DPI aşma yöntemi tek başına yeterli olmaz."
+                    } else {
+                        "Bazı hedefler yanıt vermedi. Başarısız alan adları veya ses/oyun UDP portları ISS tarafından IP seviyesinde engellenmiş olabilir."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpeedTestCard(
+    speedTestResult: SpeedTestResult,
+    isRunning: Boolean,
+    isVpnConnected: Boolean,
+    onStart: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val badgeText = if (isVpnConnected) "Tünel Üzerinden" else "Doğrudan Ağ"
+    val badgeBg = if (isVpnConnected) {
+        EmeraldConnectedBright.copy(alpha = 0.16f)
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer
+    }
+    val badgeColor = if (isVpnConnected) {
+        EmeraldConnectedBright
+    } else {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    }
+
+    val pingValue = "${speedTestResult.pingMs ?: "--"}"
+    val pingSubValue = "ms • J:${speedTestResult.jitterMs ?: "-"}"
+    val downloadValue = speedTestResult.downloadMbps?.let { String.format(Locale.US, "%.1f", it) } ?: "--"
+    val uploadValue = speedTestResult.uploadMbps?.let { String.format(Locale.US, "%.1f", it) } ?: "--"
+
+    val animatedProgress by animateFloatAsState(
+        targetValue = speedTestResult.progress.coerceIn(0f, 1f),
+        animationSpec = tween(180),
+        label = "speed_test_progress"
+    )
+    val cardBorderColor by animateColorAsState(
+        targetValue = if (isRunning) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+        } else {
+            MaterialTheme.colorScheme.outlineVariant
+        },
+        animationSpec = tween(280),
+        label = "speed_test_border_color"
+    )
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, cardBorderColor)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Hız Testi (Speedtest)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = badgeBg
+                ) {
+                    Text(
+                        text = badgeText,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = badgeColor
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SpeedMetricTile(
+                    label = "Ping",
+                    value = pingValue,
+                    subValue = pingSubValue,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+                SpeedMetricTile(
+                    label = "İndirme",
+                    value = downloadValue,
+                    subValue = "Mbps",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+                SpeedMetricTile(
+                    label = "Yükleme",
+                    value = uploadValue,
+                    subValue = "Mbps",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+            }
+
+            AnimatedVisibility(
+                visible = isRunning,
+                enter = expandVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ) + fadeIn(animationSpec = tween(200)),
+                exit = shrinkVertically(
+                    animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                ) + fadeOut(animationSpec = tween(150))
+            ) {
+                val phaseLabel = when (speedTestResult.phase) {
+                    SpeedTestPhase.PING -> "Ping ölçülüyor..."
+                    SpeedTestPhase.DOWNLOAD -> "İndirme hızı ölçülüyor..."
+                    SpeedTestPhase.UPLOAD -> "Yükleme hızı ölçülüyor..."
+                    else -> ""
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LinearProgressIndicator(
+                        progress = { animatedProgress },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    AnimatedVisibility(
+                        visible = phaseLabel.isNotEmpty(),
+                        enter = fadeIn(animationSpec = tween(180)),
+                        exit = fadeOut(animationSpec = tween(140))
+                    ) {
+                        Text(
+                            text = phaseLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+
+            val err = speedTestResult.errorMessage
+            if (!err.isNullOrBlank()) {
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+
+            if (isRunning) {
+                OutlinedButton(
+                    onClick = onCancel,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f))
+                ) {
+                    Text("Testi Durdur")
+                }
+            } else {
+                Button(
+                    onClick = onStart,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Hız Testini Başlat")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpeedMetricTile(
+    label: String,
+    value: String,
+    subValue: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontFeatureSettings = "tnum"
+                ),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = subValue,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun StrategyEvaluationCard(
+    eval: ProfileEvaluation,
+    isRecommended: Boolean,
+    isSelected: Boolean,
+    onApply: () -> Unit,
+    onApplyAndConnect: () -> Unit
+) {
+    val successColor = when {
+        eval.successPercent >= 75 -> EmeraldConnectedBright
+        eval.successPercent > 0 -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.error
+    }
+    val pingText = if (eval.passedCount > 0 && eval.averageLatencyMs != Long.MAX_VALUE) {
+        "${eval.averageLatencyMs} ms"
+    } else {
+        "—"
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isRecommended) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        ),
+        border = BorderStroke(
+            width = if (isRecommended) 1.5.dp else 1.dp,
+            color = if (isRecommended) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = eval.profile.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (isRecommended) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = EmeraldConnectedBright.copy(alpha = 0.18f)
+                    ) {
+                        Text(
+                            text = "ÖNERİLEN",
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = EmeraldConnectedBright
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = successColor.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = "%${eval.successPercent} • ${eval.passedCount}/${eval.totalCount}",
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            color = successColor
+                        )
+                    }
+
+                    Text(
+                        text = pingText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = onApply,
+                        enabled = !isSelected,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(if (isSelected) "Seçili" else "Seç", maxLines = 1)
+                    }
+
+                    Button(
+                        onClick = onApplyAndConnect,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isRecommended) {
+                                EmeraldConnectedBright
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            contentColor = if (isRecommended) {
+                                Color(0xFF042F2E)
+                            } else {
+                                MaterialTheme.colorScheme.onPrimary
+                            }
+                        )
+                    ) {
+                        Text("Bağlan", maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProbeSummaryHeaderCard(
+    passed: Int,
+    total: Int,
+    failedProbes: List<TargetProbeResult>,
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit
+) {
+    val clipboardManager = LocalClipboardManager.current
+    var allErrorsCopied by remember(failedProbes) { mutableStateOf(false) }
+
+    LaunchedEffect(allErrorsCopied) {
+        if (allErrorsCopied) {
+            delay(2000L)
+            allErrorsCopied = false
+        }
+    }
+
+    val scoreColor = when {
+        total > 0 && passed == total -> EmeraldConnectedBright
+        passed > 0 -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.error
+    }
+
+    val allErrorReport = remember(failedProbes) {
+        failedProbes.joinToString("\n") { probe ->
+            probe.errorDetail?.takeIf { it.isNotBlank() }
+                ?: "${probe.target.host} | ${probe.errorCode ?: "ERR_FAIL"} | ${probe.errorSummary ?: "Bağlantı hatası"}"
+        }
+    }
+
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (isExpanded) 180f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "probe_arrow_rotation"
+    )
+
+    Card(
+        onClick = onToggleExpand,
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "BTK Site Test Sonuçları",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (isExpanded) "Gizlemek için dokunun" else "Detaylar için dokunun",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = scoreColor.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = "$passed/$total",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            color = scoreColor
+                        )
+                    }
+
+                    Text(
+                        text = "▼",
+                        modifier = Modifier.rotate(arrowRotation),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (failedProbes.isNotEmpty()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${failedProbes.size} sitede erişim hatası",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+
+                    OutlinedButton(
+                        onClick = {
+                            clipboardManager.setText(AnnotatedString(allErrorReport))
+                            allErrorsCopied = true
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (allErrorsCopied) {
+                                EmeraldConnectedBright.copy(alpha = 0.6f)
+                            } else {
+                                MaterialTheme.colorScheme.outline
+                            }
+                        )
+                    ) {
+                        Text(
+                            text = if (allErrorsCopied) "Kopyalandı ✓" else "Hataları Kopyala",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (allErrorsCopied) {
+                                EmeraldConnectedBright
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProbeResultRow(probe: TargetProbeResult) {
+    val clipboardManager = LocalClipboardManager.current
+    var copied by remember(probe.target.host, probe.errorCode, probe.errorDetail) {
+        mutableStateOf(false)
+    }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(2000L)
+            copied = false
+        }
+    }
+
+    val statusColor = if (probe.reachable) EmeraldConnectedBright else MaterialTheme.colorScheme.error
+    val statusBadgeText = if (probe.reachable) {
+        if (probe.httpStatusCode != null) {
+            "${probe.latencyMs} ms • ${probe.httpStatusCode}"
+        } else {
+            "${probe.latencyMs} ms"
+        }
+    } else {
+        "ENGEL / HATA"
+    }
+    val detailNote = buildList {
+        if (!probe.reachable && probe.target.requiresUdp) {
+            add("Oyun/ses (UDP) engelli olabilir")
+        }
+        probe.errorSummary?.takeIf { it.isNotBlank() }?.let { add(it) }
+    }.joinToString(" • ")
+
+    val errorCodeLabel = probe.errorCode?.takeIf { it.isNotBlank() } ?: "ERR_FAIL"
+    val copyPayload = probe.errorDetail?.takeIf { it.isNotBlank() }
+        ?: "${probe.target.host} | $errorCodeLabel | ${probe.errorSummary ?: "Bağlantı hatası"}"
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = probe.target.host,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = statusColor.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = statusBadgeText,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        color = statusColor,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            if (probe.reachable) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Text(
+                            text = probe.target.category.label,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+
+                    if (detailNote.isNotBlank()) {
+                        Text(
+                            text = detailNote,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FlowRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = probe.target.category.label,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = errorCodeLabel,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    TextButton(
+                        onClick = {
+                            clipboardManager.setText(AnnotatedString(copyPayload))
+                            copied = true
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = if (copied) "Kopyalandı ✓" else "Kopyala",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (copied) EmeraldConnectedBright else MaterialTheme.colorScheme.primary,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                if (detailNote.isNotBlank()) {
+                    Text(
+                        text = detailNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LeakTestCard(
+    leakTestResult: LeakTestResult?,
+    isRunning: Boolean,
+    onRunLeakTest: () -> Unit
+) {
+    val cardBorderColor by animateColorAsState(
+        targetValue = when {
+            isRunning -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+            leakTestResult != null && !leakTestResult.overallPassed -> MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
+            else -> MaterialTheme.colorScheme.outlineVariant
+        },
+        animationSpec = tween(250),
+        label = "leak_test_border_color"
+    )
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, cardBorderColor)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "DNS & IPv6 Sızıntı Testi",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+
+                if (leakTestResult != null) {
+                    val passed = leakTestResult.overallPassed
+                    val badgeColor = if (passed) EmeraldConnectedBright else MaterialTheme.colorScheme.error
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = badgeColor.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = if (passed) "Sızıntı Yok" else "Uyarı",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = badgeColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "DoH DNS çözümleme, doğrudan IPv6 sızıntı tespiti ve tünel çıkış bütünlüğünü doğrular.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Button(
+                onClick = onRunLeakTest,
+                enabled = !isRunning,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (isRunning) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Sızıntı Testi Çalışıyor...", maxLines = 1)
+                } else {
+                    Text(
+                        text = if (leakTestResult != null) "Sızıntı Testini Tekrarla" else "Sızıntı Testini Başlat",
+                        maxLines = 1
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = leakTestResult != null,
+                enter = expandVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ) + fadeIn(animationSpec = tween(220)),
+                exit = shrinkVertically(
+                    animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                ) + fadeOut(animationSpec = tween(160))
+            ) {
+                leakTestResult?.let { result ->
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        LeakTestCheckRow(
+                            label = "DoH Kontrolü",
+                            item = result.dohCheck
+                        )
+                        LeakTestCheckRow(
+                            label = "IPv6 Sızıntı Kontrolü",
+                            item = result.ipv6Check
+                        )
+                        LeakTestCheckRow(
+                            label = "Tünel Bütünlüğü",
+                            item = result.tunnelCheck
+                        )
+
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = if (result.isVpnActive) "Çıkış Bilgisi (VPN Aktif)" else "Çıkış Bilgisi (Doğrudan Ağ)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = result.egressInfo,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = FontFamily.Monospace
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LeakTestCheckRow(
+    label: String,
+    item: LeakTestItem
+) {
+    val statusColor = if (item.passed) EmeraldConnectedBright else MaterialTheme.colorScheme.error
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = statusColor.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = if (item.passed) "GEÇTİ" else "UYARI",
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = statusColor
+                    )
+                }
+            }
+            Text(
+                text = item.summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (item.detail.isNotBlank()) {
+                Text(
+                    text = item.detail,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DiagnosticEventCard(
+    event: DiagnosticEvent,
+    formattedTime: String
+) {
+    val levelName = event.level.name.uppercase()
+    val badgeColor = when (levelName) {
+        "ERROR", "FATAL" -> MaterialTheme.colorScheme.error
+        "WARN", "WARNING" -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.secondary
+    }
+    val metadataLine = remember(event.metadata) {
+        event.metadata.entries.joinToString(" • ") { (k, v) -> "$k=$v" }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = badgeColor.copy(alpha = 0.18f)
+                    ) {
+                        Text(
+                            text = levelName,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = badgeColor,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Text(
+                        text = event.category.name,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                    )
+                    if (event.code.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = event.code,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace
+                                ),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = formattedTime,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.height(1.dp))
+            Text(
+                text = event.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (metadataLine.isNotEmpty()) {
+                Text(
+                    text = metadataLine,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveDnsMonitorCard(
+    entries: List<LiveDnsEntry>,
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onClear: () -> Unit
+) {
+    val recentEntries = remember(entries) { entries.take(20) }
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (isExpanded) 180f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "live_dns_arrow_rotation"
+    )
+
+    Card(
+        onClick = onToggleExpand,
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Canlı Şifreli DNS (DoH) Monitörü",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Text(
+                            text = "${entries.size}",
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onClear,
+                        enabled = entries.isNotEmpty(),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteSweep,
+                            contentDescription = "Temizle",
+                            tint = if (entries.isNotEmpty()) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = if (isExpanded) "Daralt" else "Genişlet",
+                        modifier = Modifier
+                            .size(22.dp)
+                            .rotate(arrowRotation),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Text(
+                text = "Yalnızca RAM'de tutulur, diske asla yazılmaz. Video/CDN domain'lerinin DoH çözümlemesini canlı izleyin.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            AnimatedVisibility(
+                visible = isExpanded,
+                enter = expandVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                ) + fadeIn(animationSpec = tween(220)),
+                exit = shrinkVertically(
+                    animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                ) + fadeOut(animationSpec = tween(160))
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    if (recentEntries.isEmpty()) {
+                        Text(
+                            text = "Henüz canlı DNS kaydı yok. VPN bağlıyken yapılan DoH sorguları burada anlık listelenir.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    } else {
+                        recentEntries.forEach { entry ->
+                            LiveDnsEntryRow(entry = entry)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveDnsEntryRow(entry: LiveDnsEntry) {
+    val (badgeText, badgeColor) = when {
+        !entry.success -> "Hata" to MaterialTheme.colorScheme.error
+        entry.cached -> "Önbellek" to MaterialTheme.colorScheme.secondary
+        else -> "DoH" to EmeraldConnectedBright
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = entry.domain,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "${entry.latencyMs} ms",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = badgeColor.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = badgeText,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = badgeColor,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}

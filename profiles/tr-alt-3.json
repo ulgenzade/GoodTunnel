@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "tr-alt-3",
+  "name": "TR Alt-3 (Düşük Gecikme)",
+  "description": "Minimum manipülasyonlu düşük gecikme profili; oyun ve ses oturumları için hafif ayrıştırma.",
+  "ciadpiArgs": ["--disorder", "1+s", "--tlsrec", "1+s"],
+  "udp": {
+    "mode": "udp",
+    "dropQuic": false
+  },
+  "dns": {
+    "type": "doh",
+    "server": "cloudflare",
+    "endpoint": "https://1.1.1.1/dns-query",
+    "bootstrapIp": "1.1.1.1"
+  },
+  "tags": ["TR", "Alternatif", "DusukGecikme"],
+  "verifiedOn": []
+}
