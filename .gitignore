@@ -33,8 +33,11 @@ google-services.json
 DPI/
 dpi/
 
-# Geliştirici araç önbellekleri ve dahili araştırma dökümanları
+# Geliştirici araç önbellekleri ve dahili araştırma/planlama dökümanları
 graphify-out/
-Docs/*.pdf
-Docs/*.docx
-Docs/07_PROMPT.md
+Docs/
+docs/
+scratch/
+tmp/
+.env
+.env.*
