@@ -37,6 +37,8 @@ dpi/
 graphify-out/
 Docs/
 docs/
+BAK/
+bak/
 scratch/
 tmp/
 .env

@@ -1,20 +1,44 @@
+<div align="center">
+
+<img src="assets/logo.png" width="128" height="128" alt="GoodTunnel Logo" />
+
 # GoodTunnel
 
-[![Platform](https://img.shields.io/badge/Platform-Android%208.0%2B%20(API%2026%2B)-3DDC84?logo=android&logoColor=white)](https://developer.android.com/)
-[![Language](https://img.shields.io/badge/Language-Kotlin%20%2B%20C%20(JNI%2FNDK)-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/)
-[![UI](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+**Root Gerektirmeyen, %100 Yerel, Modern Material 3 Android DPI Bypass & DoH Tüneli**
 
-**GoodTunnel**, Android cihazlar için **root gerektirmeyen**, tamamen **yerel (on-device)** çalışan, açık kaynaklı bir **DPI / TLS Desync ve Şifreli DNS (DoH)** tünel uygulamasıdır.
+[![Sürüm](https://img.shields.io/badge/S%C3%BCr%C3%BCm-v1.0.0-e11d48?style=flat-square)](https://github.com/ulgenzade/GoodTunnel/releases/tag/v1.0.0)
+[![Android](https://img.shields.io/badge/Android-API%2026%2B-10b981?style=flat-square&logo=android&logoColor=white)](https://developer.android.com/)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7f52ff?style=flat-square&logo=kotlin&logoColor=white)](https://kotlinlang.org/)
+[![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-2563eb?style=flat-square&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
+[![Motor](https://img.shields.io/badge/Motor-byedpi%20%2B%20hev--socks5--tunnel%20%2B%20Local%20DoH-475569?style=flat-square)](https://github.com/ulgenzade/GoodTunnel)
+[![Lisans](https://img.shields.io/badge/Lisans-MIT-1d4ed8?style=flat-square)](LICENSE)
 
-> Uzak bir VPN sunucusuna bağlanmaz; trafiğinizi üçüncü taraf sunuculara yönlendirmez. Tüm paket ayrıştırma, QUIC filtreleme ve şifreli DNS çözümleme işlemleri doğrudan cihazınız üzerinde gerçekleşir.
+</div>
+
+---
+
+**GoodTunnel**, tamamen yerel (`on-device`) çalışan native C/JNI motoru, canlı **Şifreli DNS (DoH)** proxy'si, **UDP/443 (QUIC)** filtresi, çok akışlı hız testi ve operatörlere özel akıllı strateji tarayıcısıyla çalışan; **uzak VPN sunucusuna bağlanmayan**, sıfır telemetrili ve açık kaynaklı bir Android tünel uygulamasıdır.
+
+---
+
+## İndirme (APK Sürümleri)
+
+En güncel sürümü **[GitHub Releases (v1.0.0)](https://github.com/ulgenzade/GoodTunnel/releases/tag/v1.0.0)** sayfasından cihazınızın mimarisine göre indirebilirsiniz:
+
+| APK Dosyası | Hedef Cihazlar | Yaklaşık Boyut |
+|---|---|---|
+| `GoodTunnel-v1.0.0-arm64-v8a.apk` | Modern 64-bit Android telefonlar *(Önerilen)* | ~2,08 MB |
+| `GoodTunnel-v1.0.0-armeabi-v7a.apk` | Eski 32-bit ARM Android cihazlar | ~1,97 MB |
+| `GoodTunnel-v1.0.0-x86_64.apk` | 64-bit x86 tablet, ChromeOS ve emülatörler | ~2,09 MB |
+| `GoodTunnel-v1.0.0-x86.apk` | 32-bit x86 cihazlar ve emülatörler | ~2,11 MB |
+| `GoodTunnel-v1.0.0-universal.apk` | Tüm mimarileri tek dosyada barındıran evrensel paket | ~3,23 MB |
 
 ---
 
 ## Öne Çıkan Özellikler
 
 ### Ağ, DPI Bypass & Gizlilik
-- **Tamamen Yerel Native Motor:** `byedpi` (`ciadpi`) ve `hev-socks5-tunnel` C kütüphanelerinin JNI/NDK ile derlenmiş (`arm64-v8a`, `armeabi-v7a`, `x86_64`) yerel tünel mimarisi.
+- **Tamamen Yerel Native Motor:** `byedpi` (`ciadpi`) ve `hev-socks5-tunnel` C kütüphanelerinin JNI/NDK ile derlenmiş (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) yerel tünel mimarisi.
 - **Canlı Şifreli DNS (DoH) Proxy:** Tüm UDP/53 sorguları native katmandan doğrudan yerel `LocalDohProxy`'ye yönlendirilerek şifreli HTTPS (Cloudflare, AdGuard, Quad9, Yandex veya özel profil DoH) üzerinden çözülür; 60 sn TTL'li RAM-only önbellek içerir.
 - **Native C/lwIP UDP/443 (QUIC) Filtresi:** Sıfır hız kaybıyla tarayıcıların HTTP/3 (QUIC) trafiğini TCP/443 DPI bypass yoluna düşürür; oyunların kullandığı yüksek UDP portlarına ve DNS'e dokunmaz.
 - **IPv6 Sızıntı Koruması:** TUN arayüzünde `::/0` rotası ve IPv6 DNS tanımlaması ile çift yığınlı ağlarda tünel dışı IPv6 sızıntılarını engeller.
