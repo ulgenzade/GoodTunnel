@@ -6,7 +6,7 @@
 
 **Root Gerektirmeyen, %100 Yerel, Modern Material 3 Android DPI Bypass & DoH Tüneli**
 
-[![Sürüm](https://img.shields.io/badge/S%C3%BCr%C3%BCm-v1.1.0-e11d48?style=flat-square)](https://github.com/ulgenzade/GoodTunnel/releases/tag/v1.1.0)
+[![Sürüm](https://img.shields.io/badge/S%C3%BCr%C3%BCm-v1.1.1-e11d48?style=flat-square)](https://github.com/ulgenzade/GoodTunnel/releases/tag/v1.1.1)
 [![Android](https://img.shields.io/badge/Android-API%2026%2B-10b981?style=flat-square&logo=android&logoColor=white)](https://developer.android.com/)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7f52ff?style=flat-square&logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-2563eb?style=flat-square&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
@@ -23,15 +23,15 @@
 
 ## İndirme (APK Sürümleri)
 
-En güncel sürümü **[GitHub Releases (v1.1.0)](https://github.com/ulgenzade/GoodTunnel/releases/tag/v1.1.0)** sayfasından cihazınızın mimarisine göre indirebilirsiniz:
+En güncel sürümü **[GitHub Releases (v1.1.1)](https://github.com/ulgenzade/GoodTunnel/releases/tag/v1.1.1)** sayfasından cihazınızın mimarisine göre indirebilirsiniz:
 
 | APK Dosyası | Hedef Cihazlar | Yaklaşık Boyut |
 |---|---|---|
-| `GoodTunnel-v1.1.0-arm64-v8a.apk` | Modern 64-bit Android telefonlar *(Önerilen)* | ~2,10 MB |
-| `GoodTunnel-v1.1.0-armeabi-v7a.apk` | Eski 32-bit ARM Android cihazlar | ~1,98 MB |
-| `GoodTunnel-v1.1.0-x86_64.apk` | 64-bit x86 tablet, ChromeOS ve emülatörler | ~2,11 MB |
-| `GoodTunnel-v1.1.0-x86.apk` | 32-bit x86 cihazlar ve emülatörler | ~2,13 MB |
-| `GoodTunnel-v1.1.0-universal.apk` | Tüm mimarileri tek dosyada barındıran evrensel paket | ~3,25 MB |
+| `GoodTunnel-v1.1.1-arm64-v8a.apk` | Modern 64-bit Android telefonlar *(Önerilen)* | ~2,10 MB |
+| `GoodTunnel-v1.1.1-armeabi-v7a.apk` | Eski 32-bit ARM Android cihazlar | ~1,98 MB |
+| `GoodTunnel-v1.1.1-x86_64.apk` | 64-bit x86 tablet, ChromeOS ve emülatörler | ~2,11 MB |
+| `GoodTunnel-v1.1.1-x86.apk` | 32-bit x86 cihazlar ve emülatörler | ~2,13 MB |
+| `GoodTunnel-v1.1.1-universal.apk` | Tüm mimarileri tek dosyada barındıran evrensel paket | ~3,25 MB |
 
 ---
 

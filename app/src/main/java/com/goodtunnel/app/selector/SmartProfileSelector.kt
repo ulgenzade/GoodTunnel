@@ -749,7 +749,6 @@ class SmartProfileSelector(
                 ProbeTarget(host = "apis.roblox.com", port = 443, category = TargetCategory.ROBLOX_R1),
                 ProbeTarget(host = "arkoselabs.com", port = 443, category = TargetCategory.ROBLOX_R1),
                 ProbeTarget(host = "tr.rbxcdn.com", port = 443, category = TargetCategory.ROBLOX_R2),
-                ProbeTarget(host = "rbxinfra.net", port = 443, category = TargetCategory.ROBLOX_R2),
                 ProbeTarget(host = "gamejoin.roblox.com", port = 443, category = TargetCategory.ROBLOX_R3, requiresUdp = true),
                 ProbeTarget(host = "discord.com", port = 443, category = TargetCategory.DISCORD_WEB),
                 ProbeTarget(host = "discord.gg", port = 443, category = TargetCategory.DISCORD_WEB),
