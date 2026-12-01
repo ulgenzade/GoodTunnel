@@ -31,7 +31,8 @@ internal data class ProfilePreferencesSnapshot(
     val autoSwitchOnNetworkChange: Boolean = true,
     val useProfileDns: Boolean = false,
     val autoStartOnBoot: Boolean = false,
-    val bypassDomains: List<String> = emptyList()
+    val bypassDomains: List<String> = emptyList(),
+    val dpiRoutingMode: DpiRoutingMode = DpiRoutingMode.ALL_EXCEPT_BYPASS
 ) {
     companion object {
         const val DEFAULT_PROFILE_ID = "tr-genel-1"
@@ -82,6 +83,9 @@ class ProfileRepository(context: Context) {
 
     private val _bypassDomains = MutableStateFlow<List<String>>(emptyList())
     val bypassDomains: StateFlow<List<String>> = _bypassDomains.asStateFlow()
+
+    private val _dpiRoutingMode = MutableStateFlow(DpiRoutingMode.ALL_EXCEPT_BYPASS)
+    val dpiRoutingMode: StateFlow<DpiRoutingMode> = _dpiRoutingMode.asStateFlow()
 
     private var cachedDefaultProfiles: List<DpiProfile> = emptyList()
     private var prefsSnapshot = ProfilePreferencesSnapshot()
@@ -253,6 +257,36 @@ class ProfileRepository(context: Context) {
         }
     }
 
+    suspend fun addBypassDomainsBatch(domains: Collection<String>): Int = withContext(Dispatchers.IO) {
+        val cleaned = domains.mapNotNull { sanitizeDomainRule(it) }
+        if (cleaned.isEmpty()) return@withContext 0
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            val existingLower = prefsSnapshot.bypassDomains.mapTo(HashSet()) { it.lowercase() }
+            val toAdd = ArrayList<String>()
+            for (domain in cleaned) {
+                if (existingLower.add(domain.lowercase())) {
+                    toAdd.add(domain)
+                }
+            }
+            if (toAdd.isEmpty()) return@withLock 0
+            val updated = prefsSnapshot.bypassDomains + toAdd
+            prefsSnapshot = prefsSnapshot.copy(bypassDomains = updated)
+            savePrefsLocked(prefsSnapshot)
+            _bypassDomains.value = updated
+            toAdd.size
+        }
+    }
+
+    suspend fun setDpiRoutingMode(mode: DpiRoutingMode) = withContext(Dispatchers.IO) {
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            prefsSnapshot = prefsSnapshot.copy(dpiRoutingMode = mode)
+            savePrefsLocked(prefsSnapshot)
+            _dpiRoutingMode.value = mode
+        }
+    }
+
     suspend fun removeBypassDomain(domain: String) = withContext(Dispatchers.IO) {
         val normalized = sanitizeDomainRule(domain) ?: domain.trim().lowercase()
         if (normalized.isEmpty()) return@withContext
@@ -418,20 +452,51 @@ class ProfileRepository(context: Context) {
             "-T", "--timeout",
             "-K", "--proto",
             "-A", "--auto-mode",
+            "-L",
             "-b", "--buf-size",
-            "--def-ttl",
-            "--fake-tls-mod",
+            "-g", "--def-ttl",
+            "-Q", "--fake-tls-mod",
+            "-R", "--round",
+            "-m", "--tlsminor",
+            "-W", "--tls-timeout",
+            "-B", "--copy",
             "--tls-sni",
             "--sni-dom"
         )
 
         private val BOOLEAN_FLAGS = setOf(
             "-S", "--drop-sack",
+            "-Y", "--md5sig",
             "-1", "-2", "-3", "-4", "-5", "-6", "-7", "-8", "-9"
         )
 
         private val DOMAIN_LABEL_REGEX = Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
         private val NUMERIC_TLD_REGEX = Regex("^[0-9]+$")
+        private val NEGATIVE_INT_REGEX = Regex("^-[0-9]+$")
+
+        val TR_BANKING_GOV_BYPASS_DOMAINS = listOf(
+            "gov.tr", "edu.tr", "ziraatbank.com.tr", "halkbank.com.tr", "vakifbank.com.tr",
+            "isbank.com.tr", "garantibbva.com.tr", "akbank.com", "yapikredi.com.tr",
+            "qnbfinansbank.com", "denizbank.com", "teb.com.tr", "ing.com.tr",
+            "hsbc.com.tr", "sekerbank.com.tr", "odeabank.com.tr", "fibabanka.com.tr",
+            "kuveytturk.com.tr", "albarakaturk.com.tr", "turkiyefinans.com.tr",
+            "ziraatkatilim.com.tr", "vakifkatilim.com.tr", "emlakkatilim.com.tr", "enpara.com"
+        )
+
+        val TR_GAMES_SHOPPING_BYPASS_DOMAINS = listOf(
+            "trendyol.com", "hepsiburada.com", "sahibinden.com", "n11.com",
+            "amazon.com.tr", "pttavm.com", "ciceksepeti.com", "steampowered.com",
+            "steamcommunity.com", "riotgames.com", "riotcdn.net", "leagueoflegends.com",
+            "playvalorant.com", "epicgames.com", "xboxlive.com", "minecraft.net",
+            "nvidia.com", "microsoft.com"
+        )
+
+        val DEFAULT_TARGET_DPI_DOMAINS = listOf(
+            "discord.com", "discord.gg", "discordapp.com", "discordapp.net",
+            "discord.media", "roblox.com", "rbxcdn.com", "rbxinfra.net",
+            "rbxtrk.com", "arkoselabs.com", "wattpad.com", "pastebin.com",
+            "imgur.com", "archive.org", "eksisozluk.com", "onlyfans.com"
+        )
 
         /**
          * Sıkı allowlist tabanlı `ciadpi` argüman temizleyici.
@@ -457,7 +522,10 @@ class ProfileRepository(context: Context) {
 
                 if (raw in VALUE_FLAGS) {
                     val next = args.getOrNull(index + 1)?.trim()
-                    if (!next.isNullOrEmpty() && !next.startsWith("-") && !containsControlChars(next)) {
+                    if (!next.isNullOrEmpty() &&
+                        (!next.startsWith("-") || NEGATIVE_INT_REGEX.matches(next)) &&
+                        !containsControlChars(next)
+                    ) {
                         result.add(raw)
                         result.add(next)
                         index += 2
@@ -673,6 +741,7 @@ class ProfileRepository(context: Context) {
         _useProfileDns.value = snapshot.useProfileDns
         _autoStartOnBoot.value = snapshot.autoStartOnBoot
         _bypassDomains.value = snapshot.bypassDomains
+        _dpiRoutingMode.value = snapshot.dpiRoutingMode
     }
 
     private fun mergeProfiles(

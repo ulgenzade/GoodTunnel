@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.VpnService
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.goodtunnel.app.BuildConfig
 import com.goodtunnel.app.diagnostics.DiagnosticEvent
 import com.goodtunnel.app.diagnostics.LeakTestEngine
 import com.goodtunnel.app.diagnostics.LeakTestResult
@@ -16,15 +17,20 @@ import com.goodtunnel.app.dns.LiveDnsMonitor
 import com.goodtunnel.app.nativebridge.NativeEngineBridge
 import com.goodtunnel.app.profile.DnsConfig
 import com.goodtunnel.app.profile.DpiProfile
+import com.goodtunnel.app.profile.DpiRoutingMode
 import com.goodtunnel.app.profile.ProfileRepository
 import com.goodtunnel.app.profile.SplitTunnelMode
 import com.goodtunnel.app.profile.UdpConfig
 import com.goodtunnel.app.selector.ProfileEvaluation
 import com.goodtunnel.app.selector.SmartProfileSelector
 import com.goodtunnel.app.selector.TargetProbeResult
+import com.goodtunnel.app.update.AppUpdateInfo
+import com.goodtunnel.app.update.AppUpdateManager
+import com.goodtunnel.app.update.InstallLaunchResult
 import com.goodtunnel.app.vpn.GoodTunnelVpnService
 import com.goodtunnel.app.vpn.VpnState
 import com.goodtunnel.app.vpn.VpnStateHolder
+import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -81,8 +87,15 @@ data class MainUiState(
     val useProfileDns: Boolean = false,
     val autoStartOnBoot: Boolean = false,
     val bypassDomains: List<String> = emptyList(),
+    val dpiRoutingMode: DpiRoutingMode = DpiRoutingMode.ALL_EXCEPT_BYPASS,
     val liveDnsEntries: List<LiveDnsEntry> = emptyList(),
     val exportedJsonPreview: String? = null,
+    val availableUpdate: AppUpdateInfo? = null,
+    val isCheckingUpdate: Boolean = false,
+    val isDownloadingUpdate: Boolean = false,
+    val updateDownloadProgress: Float = 0f,
+    val updateErrorMessage: String? = null,
+    val pendingInstallApkPath: String? = null,
     val snackbarMessage: String? = null
 ) {
     val selectedProfile: DpiProfile?
@@ -113,10 +126,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = ProfileRepository(application.applicationContext)
     private val selector = SmartProfileSelector(repository)
     private val leakTestEngine = LeakTestEngine()
+    private val appUpdateManager = AppUpdateManager(application.applicationContext)
     private val scanConnectMutex = Mutex()
     private val speedTestRunId = AtomicLong(0L)
     private var speedTestJob: Job? = null
     private var strategyScanJob: Job? = null
+    private var updateDownloadJob: Job? = null
     private var isLoadingInstalledApps = false
 
     private data class RepoCoreBundle(
@@ -146,7 +161,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val autoSwitchOnNetworkChange: Boolean,
         val useProfileDns: Boolean,
         val autoStartOnBoot: Boolean,
-        val bypassDomains: List<String>
+        val bypassDomains: List<String>,
+        val dpiRoutingMode: DpiRoutingMode
     )
 
     private data class VpnRuntimeBundle(
@@ -175,6 +191,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val installedApps: List<InstalledAppInfo> = emptyList(),
         val isLoadingInstalledApps: Boolean = false,
         val exportedJsonPreview: String? = null,
+        val availableUpdate: AppUpdateInfo? = null,
+        val isCheckingUpdate: Boolean = false,
+        val isDownloadingUpdate: Boolean = false,
+        val updateDownloadProgress: Float = 0f,
+        val updateErrorMessage: String? = null,
+        val pendingInstallApkPath: String? = null,
         val snackbarMessage: String? = null
     ) {
         val isRunningSpeedTest: Boolean
@@ -222,8 +244,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repoFlow = combine(
         repoCoreFlow,
         repoPrefsFlow,
-        repository.bypassDomains
-    ) { core, prefs, bypassDomains ->
+        repository.bypassDomains,
+        repository.dpiRoutingMode
+    ) { core, prefs, bypassDomains, dpiRoutingMode ->
         RepoUiBundle(
             profiles = core.profiles,
             selectedProfileId = core.selectedProfileId,
@@ -235,7 +258,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             autoSwitchOnNetworkChange = prefs.autoSwitchOnNetworkChange,
             useProfileDns = prefs.useProfileDns,
             autoStartOnBoot = prefs.autoStartOnBoot,
-            bypassDomains = bypassDomains
+            bypassDomains = bypassDomains,
+            dpiRoutingMode = dpiRoutingMode
         )
     }
 
@@ -290,8 +314,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             useProfileDns = repo.useProfileDns,
             autoStartOnBoot = repo.autoStartOnBoot,
             bypassDomains = repo.bypassDomains,
+            dpiRoutingMode = repo.dpiRoutingMode,
             liveDnsEntries = vpn.liveDnsEntries,
             exportedJsonPreview = actions.exportedJsonPreview,
+            availableUpdate = actions.availableUpdate,
+            isCheckingUpdate = actions.isCheckingUpdate,
+            isDownloadingUpdate = actions.isDownloadingUpdate,
+            updateDownloadProgress = actions.updateDownloadProgress,
+            updateErrorMessage = actions.updateErrorMessage,
+            pendingInstallApkPath = actions.pendingInstallApkPath,
             snackbarMessage = actions.snackbarMessage
         )
     }.stateIn(
@@ -303,6 +334,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             runCatching { repository.initialize() }
+                .onSuccess {
+                    checkForUpdates(manual = false)
+                }
                 .onFailure { error ->
                     actionState.update {
                         it.copy(
@@ -1029,6 +1063,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setDpiRoutingMode(mode: DpiRoutingMode) {
+        viewModelScope.launch {
+            repository.setDpiRoutingMode(mode)
+            val currentVpn = VpnStateHolder.state.value
+            val isVpnActive = currentVpn is VpnState.Connected || currentVpn is VpnState.Connecting
+            val message = if (isVpnActive) {
+                "DPI kural modu güncellendi. Değişiklik için bağlantıyı yenileyin."
+            } else {
+                when (mode) {
+                    DpiRoutingMode.ALL_EXCEPT_BYPASS ->
+                        "DPI kural modu güncellendi: İstisnalar hariç tüm trafik."
+                    DpiRoutingMode.ONLY_TARGET_DOMAINS ->
+                        "DPI kural modu güncellendi: Yalnızca hedeflenen alan adları."
+                }
+            }
+            actionState.update { it.copy(snackbarMessage = message) }
+        }
+    }
+
+    fun applyBankingGovBypassPreset() {
+        applyBypassPreset(
+            domains = ProfileRepository.TR_BANKING_GOV_BYPASS_DOMAINS,
+            groupLabel = "banka ve e-Devlet"
+        )
+    }
+
+    fun applyGamesShoppingBypassPreset() {
+        applyBypassPreset(
+            domains = ProfileRepository.TR_GAMES_SHOPPING_BYPASS_DOMAINS,
+            groupLabel = "oyun ve alışveriş"
+        )
+    }
+
+    private fun applyBypassPreset(domains: Collection<String>, groupLabel: String) {
+        viewModelScope.launch {
+            val added = repository.addBypassDomainsBatch(domains)
+            val message = if (added > 0) {
+                "$added adet $groupLabel alan adı istisnalara eklendi."
+            } else {
+                "Tüm $groupLabel alan adları zaten listede."
+            }
+            actionState.update { it.copy(snackbarMessage = message) }
+        }
+    }
+
     fun clearLiveDnsMonitor() {
         LiveDnsMonitor.clear()
     }
@@ -1143,6 +1222,172 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun consumeSnackbarMessage() {
         actionState.update { it.copy(snackbarMessage = null) }
+    }
+
+    fun checkForUpdates(manual: Boolean = true) {
+        if (actionState.value.isCheckingUpdate) return
+        actionState.update {
+            it.copy(
+                isCheckingUpdate = true,
+                updateErrorMessage = if (manual) null else it.updateErrorMessage
+            )
+        }
+        viewModelScope.launch {
+            val result = appUpdateManager.checkForUpdate()
+            result.onSuccess { info ->
+                if (info != null) {
+                    actionState.update {
+                        it.copy(
+                            isCheckingUpdate = false,
+                            availableUpdate = info,
+                            updateErrorMessage = null,
+                            pendingInstallApkPath = null
+                        )
+                    }
+                } else {
+                    actionState.update {
+                        it.copy(
+                            isCheckingUpdate = false,
+                            availableUpdate = null,
+                            snackbarMessage = if (manual) {
+                                "Uygulama güncel (v${BuildConfig.VERSION_NAME})."
+                            } else {
+                                it.snackbarMessage
+                            }
+                        )
+                    }
+                }
+            }.onFailure { error ->
+                actionState.update {
+                    it.copy(
+                        isCheckingUpdate = false,
+                        snackbarMessage = if (manual) {
+                            "Güncelleme kontrol edilemedi: ${error.localizedMessage ?: "Bağlantı hatası"}"
+                        } else {
+                            it.snackbarMessage
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun startAutoDownloadAndInstall() {
+        val info = actionState.value.availableUpdate ?: return
+        if (actionState.value.isDownloadingUpdate) return
+
+        updateDownloadJob?.cancel()
+        actionState.update {
+            it.copy(
+                isDownloadingUpdate = true,
+                updateDownloadProgress = 0f,
+                updateErrorMessage = null
+            )
+        }
+
+        updateDownloadJob = viewModelScope.launch {
+            try {
+                val result = appUpdateManager.downloadUpdateApk(info) { progress ->
+                    actionState.update {
+                        it.copy(updateDownloadProgress = progress.coerceIn(0f, 1f))
+                    }
+                }
+                result.onSuccess { apkFile ->
+                    actionState.update {
+                        it.copy(
+                            isDownloadingUpdate = false,
+                            updateDownloadProgress = 1f
+                        )
+                    }
+                    handleApkInstallResult(apkFile)
+                }.onFailure { error ->
+                    actionState.update {
+                        it.copy(
+                            isDownloadingUpdate = false,
+                            updateDownloadProgress = 0f,
+                            updateErrorMessage = "Güncelleme indirilemedi: ${error.localizedMessage ?: "Bilinmeyen hata"}"
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                actionState.update {
+                    it.copy(
+                        isDownloadingUpdate = false,
+                        updateDownloadProgress = 0f
+                    )
+                }
+                throw e
+            }
+        }
+    }
+
+    fun retryPendingApkInstall() {
+        val path = actionState.value.pendingInstallApkPath ?: return
+        val apkFile = File(path)
+        if (!apkFile.exists()) {
+            actionState.update {
+                it.copy(
+                    pendingInstallApkPath = null,
+                    updateErrorMessage = "İndirilen kurulum dosyası bulunamadı. Lütfen tekrar indirin."
+                )
+            }
+            return
+        }
+        handleApkInstallResult(apkFile)
+    }
+
+    fun openManualUpdatePage() {
+        val targetUrl = actionState.value.availableUpdate?.htmlUrl
+            ?: AppUpdateManager.GITHUB_RELEASES_WEB_URL
+        if (!appUpdateManager.openManualReleasePage(targetUrl)) {
+            actionState.update {
+                it.copy(snackbarMessage = "Tarayıcı açılamadı; GitHub Releases sayfası açılamıyor.")
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        actionState.update {
+            it.copy(
+                availableUpdate = null,
+                isDownloadingUpdate = false,
+                updateDownloadProgress = 0f,
+                updateErrorMessage = null,
+                pendingInstallApkPath = null
+            )
+        }
+    }
+
+    private fun handleApkInstallResult(apkFile: File) {
+        when (appUpdateManager.launchApkInstaller(apkFile)) {
+            InstallLaunchResult.LAUNCHED -> {
+                actionState.update {
+                    it.copy(
+                        availableUpdate = null,
+                        pendingInstallApkPath = null,
+                        updateErrorMessage = null,
+                        snackbarMessage = "Kurulum ekranı açıldı."
+                    )
+                }
+            }
+            InstallLaunchResult.NEEDS_UNKNOWN_SOURCES_PERMISSION -> {
+                actionState.update {
+                    it.copy(
+                        pendingInstallApkPath = apkFile.absolutePath,
+                        updateErrorMessage = "Bilinmeyen kaynaklardan yükleme izni verdikten sonra kuruluma devam edin."
+                    )
+                }
+            }
+            InstallLaunchResult.FAILED -> {
+                actionState.update {
+                    it.copy(
+                        updateErrorMessage = "Yükleyici başlatılamadı; GitHub sayfasından manuel kurmayı deneyin."
+                    )
+                }
+            }
+        }
     }
 
     private companion object {

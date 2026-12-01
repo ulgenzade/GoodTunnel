@@ -6,11 +6,15 @@ import com.goodtunnel.app.dns.LocalDohProxy
 import com.goodtunnel.app.profile.DpiProfile
 import com.goodtunnel.app.profile.EncryptedStorage
 import com.goodtunnel.app.profile.ProfileRepository
+import com.goodtunnel.app.update.AppUpdateManager
+import com.goodtunnel.app.update.ReleaseAsset
 import com.goodtunnel.app.vpn.PacketFilter
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.util.Base64
 import javax.crypto.AEADBadTagException
 import javax.crypto.KeyGenerator
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -276,6 +280,180 @@ class SecurityHardeningTest {
         // 12 bayttan kısa paketler çökmeden null dönmeli
         assertNull(LocalDohProxy.parseQueryDomain(ByteArray(0)))
         assertNull(LocalDohProxy.parseQueryDomain(ByteArray(11)))
+    }
+
+    @Test
+    fun sanitizeCiadpiArgs_preservesAutoTorstAndNegativeFakeOffset() {
+        val rawArgs = listOf(
+            "--split", "1",
+            "--disorder", "3+s",
+            "--mod-http", "h,d",
+            "--auto", "torst",
+            "--tlsrec", "1+s",
+            "--fake", "-1",
+            "--ttl", "4",
+            "-H", "/etc/passwd",
+            "--daemon"
+        )
+
+        val sanitized = ProfileRepository.sanitizeCiadpiArgs(rawArgs)
+
+        assertEquals(
+            listOf(
+                "--split", "1",
+                "--disorder", "3+s",
+                "--mod-http", "h,d",
+                "--auto", "torst",
+                "--tlsrec", "1+s",
+                "--fake", "-1",
+                "--ttl", "4"
+            ),
+            sanitized
+        )
+        assertFalse(sanitized.contains("-H"))
+        assertFalse(sanitized.contains("/etc/passwd"))
+        assertFalse(sanitized.contains("--daemon"))
+    }
+
+    @Test
+    fun presetBypassAndTargetDomains_allPassDomainRuleSanitizer() {
+        val domainLists = listOf(
+            ProfileRepository.TR_BANKING_GOV_BYPASS_DOMAINS,
+            ProfileRepository.TR_GAMES_SHOPPING_BYPASS_DOMAINS,
+            ProfileRepository.DEFAULT_TARGET_DPI_DOMAINS
+        )
+
+        domainLists.forEach { domains ->
+            assertTrue("Preset domain listesi boş olmamalı", domains.isNotEmpty())
+            domains.forEach { domain ->
+                assertNotNull(
+                    "Preset domain temizleyici tarafından reddedildi: $domain",
+                    ProfileRepository.sanitizeDomainRule(domain)
+                )
+            }
+        }
+    }
+
+    @Test
+    fun defaultProfiles_includeAutoTorstAndMobileTtlWithValidArgs() {
+        val candidatePaths = listOf(
+            File("src/main/assets/profiles/default_profiles.json"),
+            File("app/src/main/assets/profiles/default_profiles.json")
+        )
+        val profilesFile = candidatePaths.firstOrNull { it.exists() }
+        assertNotNull("default_profiles.json bulunamadı", profilesFile)
+
+        val parser = Json { ignoreUnknownKeys = true }
+        val profiles = parser.decodeFromString<List<DpiProfile>>(
+            profilesFile!!.readText(Charsets.UTF_8)
+        )
+
+        val autoTorst = profiles.find { it.id == "tr-auto-torst" }
+        assertNotNull("tr-auto-torst profili bulunamadı", autoTorst)
+        assertTrue(autoTorst!!.ciadpiArgs.isNotEmpty())
+        assertEquals(
+            autoTorst.ciadpiArgs,
+            ProfileRepository.sanitizeCiadpiArgs(autoTorst.ciadpiArgs)
+        )
+
+        val mobilTtl = profiles.find { it.id == "tr-mobil-ttl" }
+        assertNotNull("tr-mobil-ttl profili bulunamadı", mobilTtl)
+        assertTrue(mobilTtl!!.ciadpiArgs.isNotEmpty())
+        assertEquals(
+            mobilTtl.ciadpiArgs,
+            ProfileRepository.sanitizeCiadpiArgs(mobilTtl.ciadpiArgs)
+        )
+    }
+
+    @Test
+    fun appUpdateManager_isNewerVersion_handlesSemverProperly() {
+        assertTrue(AppUpdateManager.isNewerVersion(latest = "1.1.0", current = "1.0.0"))
+        assertTrue(AppUpdateManager.isNewerVersion(latest = "1.0.10", current = "1.0.2"))
+        assertTrue(AppUpdateManager.isNewerVersion(latest = "v2.0.0", current = "1.9.9"))
+
+        assertFalse(AppUpdateManager.isNewerVersion(latest = "1.0.0", current = "1.0.0"))
+        assertFalse(AppUpdateManager.isNewerVersion(latest = "0.9.9", current = "1.0.0"))
+        assertFalse(AppUpdateManager.isNewerVersion(latest = "1.0.0", current = "1.0.0-beta"))
+        assertFalse(AppUpdateManager.isNewerVersion(latest = "1.0.0-beta", current = "1.0.0"))
+        assertTrue(AppUpdateManager.isNewerVersion(latest = "1.0.1-beta", current = "1.0.0"))
+    }
+
+    @Test
+    fun appUpdateManager_isTrustedGithubUrl_blocksSpoofedAndCleartextHosts() {
+        assertTrue(
+            AppUpdateManager.isTrustedGithubUrl(
+                "https://api.github.com/repos/ulgenzade/GoodTunnel/releases/latest"
+            )
+        )
+        assertTrue(
+            AppUpdateManager.isTrustedGithubUrl(
+                "https://github.com/ulgenzade/GoodTunnel/releases/tag/v1.0.0"
+            )
+        )
+        assertTrue(
+            AppUpdateManager.isTrustedGithubUrl(
+                "https://objects.githubusercontent.com/some/file.apk"
+            )
+        )
+
+        assertFalse(
+            AppUpdateManager.isTrustedGithubUrl(
+                "http://github.com/ulgenzade/GoodTunnel/releases/tag/v1.0.0"
+            )
+        )
+        assertFalse(
+            AppUpdateManager.isTrustedGithubUrl(
+                "https://github.com.evil.com/ulgenzade/GoodTunnel/releases/latest"
+            )
+        )
+        assertFalse(AppUpdateManager.isTrustedGithubUrl("https://evil.com/app.apk"))
+        assertFalse(
+            AppUpdateManager.isTrustedGithubUrl(
+                "https://user@github.com/ulgenzade/GoodTunnel/releases/latest"
+            )
+        )
+        assertFalse(
+            AppUpdateManager.isTrustedGithubUrl(
+                "https://github.com:8443/ulgenzade/GoodTunnel/releases/latest"
+            )
+        )
+    }
+
+    @Test
+    fun appUpdateManager_pickBestApkAsset_prefersDeviceAbiAndFallsBackToUniversal() {
+        val arm64Asset = ReleaseAsset(
+            name = "GoodTunnel-arm64-v8a.apk",
+            downloadUrl = "https://github.com/ulgenzade/GoodTunnel/releases/download/v1.0.0/GoodTunnel-arm64-v8a.apk",
+            sizeBytes = 10_000_000L
+        )
+        val armeabiAsset = ReleaseAsset(
+            name = "GoodTunnel-armeabi-v7a.apk",
+            downloadUrl = "https://github.com/ulgenzade/GoodTunnel/releases/download/v1.0.0/GoodTunnel-armeabi-v7a.apk",
+            sizeBytes = 9_500_000L
+        )
+        val x8664Asset = ReleaseAsset(
+            name = "GoodTunnel-x86_64.apk",
+            downloadUrl = "https://github.com/ulgenzade/GoodTunnel/releases/download/v1.0.0/GoodTunnel-x86_64.apk",
+            sizeBytes = 10_500_000L
+        )
+        val universalAsset = ReleaseAsset(
+            name = "GoodTunnel-universal.apk",
+            downloadUrl = "https://github.com/ulgenzade/GoodTunnel/releases/download/v1.0.0/GoodTunnel-universal.apk",
+            sizeBytes = 25_000_000L
+        )
+        val assets = listOf(arm64Asset, armeabiAsset, x8664Asset, universalAsset)
+
+        val preferred = AppUpdateManager.pickBestApkAsset(
+            assets = assets,
+            supportedAbis = listOf("arm64-v8a", "armeabi-v7a")
+        )
+        assertEquals(arm64Asset, preferred)
+
+        val fallback = AppUpdateManager.pickBestApkAsset(
+            assets = assets,
+            supportedAbis = listOf("riscv64")
+        )
+        assertEquals(universalAsset, fallback)
     }
 
     private fun buildDnsQueryPacket(domain: String): ByteArray {

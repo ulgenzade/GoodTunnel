@@ -36,6 +36,12 @@ enum class SplitTunnelMode {
 }
 
 @Serializable
+enum class DpiRoutingMode {
+    ALL_EXCEPT_BYPASS,
+    ONLY_TARGET_DOMAINS
+}
+
+@Serializable
 data class VerificationEntry(
     val isp: String,
     val connectionType: String,

@@ -25,6 +25,7 @@ import com.goodtunnel.app.dns.LocalDohProxy
 import com.goodtunnel.app.nativebridge.NativeEngineBridge
 import com.goodtunnel.app.nativebridge.SocketProtector
 import com.goodtunnel.app.profile.DpiProfile
+import com.goodtunnel.app.profile.DpiRoutingMode
 import com.goodtunnel.app.profile.ProfileRepository
 import com.goodtunnel.app.profile.SplitTunnelMode
 import com.goodtunnel.app.widget.GoodTunnelWidgetProvider
@@ -614,14 +615,24 @@ class GoodTunnelVpnService : VpnService() {
         }
     }
 
+    private fun writeHostsFile(filename: String, domains: List<String>): File? {
+        if (domains.isEmpty()) return null
+        val hostsFile = File(noBackupFilesDir, filename)
+        val written = runCatching {
+            hostsFile.writeText(
+                domains.joinToString(separator = "\n", postfix = "\n"),
+                Charsets.UTF_8
+            )
+            true
+        }.getOrDefault(false)
+        return if (written) hostsFile else null
+    }
+
     private fun buildProxyArgs(profile: DpiProfile): Array<String> {
         // JNI katmanı (goodtunnel_jni.c) argv[0] = "ciadpi" değerini otomatik başa ekler.
         val sanitized = ProfileRepository.sanitizeCiadpiArgs(
             profile.ciadpiArgs.dropWhile { it == "ciadpi" }
         )
-        val bypassDomains = profileRepository.bypassDomains.value
-            .mapNotNull { ProfileRepository.sanitizeDomainRule(it) }
-            .distinct()
 
         val args = ArrayList<String>(sanitized.size + 8)
         args.add("-i")
@@ -629,21 +640,34 @@ class GoodTunnelVpnService : VpnService() {
         args.add("-p")
         args.add(SOCKS_PORT.toString())
 
-        if (bypassDomains.isNotEmpty()) {
-            val hostsFile = File(noBackupFilesDir, BYPASS_HOSTS_FILENAME)
-            val written = runCatching {
-                hostsFile.writeText(
-                    bypassDomains.joinToString(separator = "\n", postfix = "\n"),
-                    Charsets.UTF_8
-                )
-                true
-            }.getOrDefault(false)
-            if (written) {
-                // Grup 0: bypass domainleri için desync uygulanmaz (-H), Grup 1 (-A n): kalan trafik profil argümanlarıyla işlenir.
-                args.add("-H")
-                args.add(hostsFile.absolutePath)
-                args.add("-A")
-                args.add("n")
+        when (profileRepository.dpiRoutingMode.value) {
+            DpiRoutingMode.ONLY_TARGET_DOMAINS -> {
+                val targetDomains = (
+                    ProfileRepository.DEFAULT_TARGET_DPI_DOMAINS +
+                        profileRepository.customTestDomains.value
+                    )
+                    .mapNotNull { ProfileRepository.sanitizeDomainRule(it) }
+                    .distinct()
+                val targetFile = writeHostsFile(TARGET_HOSTS_FILENAME, targetDomains)
+                if (targetFile != null) {
+                    // Yalnızca hedeflenen engelli alan adları DPI desync işleminden geçirilir.
+                    args.add("-H")
+                    args.add(targetFile.absolutePath)
+                }
+            }
+
+            DpiRoutingMode.ALL_EXCEPT_BYPASS -> {
+                val bypassDomains = profileRepository.bypassDomains.value
+                    .mapNotNull { ProfileRepository.sanitizeDomainRule(it) }
+                    .distinct()
+                val bypassFile = writeHostsFile(BYPASS_HOSTS_FILENAME, bypassDomains)
+                if (bypassFile != null) {
+                    // Grup 0: bypass domainleri için desync uygulanmaz (-H), Grup 1 (-A n): kalan trafik profil argümanlarıyla işlenir.
+                    args.add("-H")
+                    args.add(bypassFile.absolutePath)
+                    args.add("-A")
+                    args.add("n")
+                }
             }
         }
 
@@ -860,6 +884,7 @@ class GoodTunnelVpnService : VpnService() {
         private const val STATS_POLL_SCREEN_OFF_MS = 10_000L
         private const val ROAMING_DEBOUNCE_MS = 1500L
         private const val BYPASS_HOSTS_FILENAME = "goodtunnel_bypass_hosts.txt"
+        private const val TARGET_HOSTS_FILENAME = "goodtunnel_target_hosts.txt"
         private const val TUN_IPV4_ADDRESS = "10.0.0.2"
         private const val TUN_IPV4_PREFIX = 32
         private const val TUN_IPV6_ADDRESS = "fd00:10:0:2::2"

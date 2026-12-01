@@ -1,5 +1,6 @@
 package com.goodtunnel.app.ui
 
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -7,38 +8,51 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -48,15 +62,24 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.goodtunnel.app.BuildConfig
 import com.goodtunnel.app.ui.screens.DiagnosticsScreen
+import com.goodtunnel.app.ui.screens.DiagnosticsSection
 import com.goodtunnel.app.ui.screens.HomeScreen
 import com.goodtunnel.app.ui.screens.ProfilesScreen
 import com.goodtunnel.app.ui.screens.SettingsScreen
 import com.goodtunnel.app.ui.theme.EmeraldConnectedBright
+import com.goodtunnel.app.update.AppUpdateInfo
 import com.goodtunnel.app.vpn.VpnState
+import java.util.Locale
 
 enum class GoodTunnelTab(val label: String) {
     CONNECT("Bağlan"),
@@ -74,8 +97,33 @@ fun GoodTunnelApp(
     viewModel: MainViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var activeTab by rememberSaveable { mutableStateOf(GoodTunnelTab.CONNECT) }
+    var diagnosticsFocusSection by remember { mutableStateOf(DiagnosticsSection.STRATEGY) }
+    var diagnosticsFocusTrigger by remember { mutableIntStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
+    var autoRetriedPendingPath by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(uiState.pendingInstallApkPath) {
+        if (uiState.pendingInstallApkPath == null) {
+            autoRetriedPendingPath = null
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val pendingPath = uiState.pendingInstallApkPath
+        val canInstallPackages = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            context.packageManager.canRequestPackageInstalls()
+        if (uiState.availableUpdate != null &&
+            pendingPath != null &&
+            !uiState.isDownloadingUpdate &&
+            canInstallPackages &&
+            autoRetriedPendingPath != pendingPath
+        ) {
+            autoRetriedPendingPath = pendingPath
+            viewModel.retryPendingApkInstall()
+        }
+    }
 
     LaunchedEffect(uiState.snackbarMessage) {
         val msg = uiState.snackbarMessage
@@ -206,12 +254,16 @@ fun GoodTunnelApp(
                             onOpenProfiles = { activeTab = GoodTunnelTab.PROFILES },
                             onOpenDiagnostics = { activeTab = GoodTunnelTab.DIAGNOSTICS },
                             onFindBestProfile = {
+                                diagnosticsFocusSection = DiagnosticsSection.STRATEGY
+                                diagnosticsFocusTrigger++
                                 activeTab = GoodTunnelTab.DIAGNOSTICS
                                 viewModel.runAllProfilesStrategyScan(
                                     onStopVpnRequested = onDisconnectRequested
                                 )
                             },
                             onFindAndConnectBestProfile = {
+                                diagnosticsFocusSection = DiagnosticsSection.STRATEGY
+                                diagnosticsFocusTrigger++
                                 activeTab = GoodTunnelTab.DIAGNOSTICS
                                 viewModel.runAllProfilesStrategyScan(
                                     autoConnectBest = true,
@@ -240,6 +292,8 @@ fun GoodTunnelApp(
                         DiagnosticsScreen(
                             uiState = uiState,
                             contentPadding = innerPadding,
+                            focusSection = diagnosticsFocusSection,
+                            focusSectionTrigger = diagnosticsFocusTrigger,
                             onRunProbeTest = { viewModel.runSmartSelectorTest(uiState.selectedProfile) },
                             onRunAllProfilesScan = {
                                 viewModel.runAllProfilesStrategyScan(
@@ -293,13 +347,197 @@ fun GoodTunnelApp(
                             onClearNetworkCache = viewModel::clearNetworkCache,
                             onAutoStartOnBootChange = viewModel::setAutoStartOnBoot,
                             onAddBypassDomain = viewModel::addBypassDomain,
-                            onRemoveBypassDomain = viewModel::removeBypassDomain
+                            onRemoveBypassDomain = viewModel::removeBypassDomain,
+                            onDpiRoutingModeChange = viewModel::setDpiRoutingMode,
+                            onApplyBankingGovPreset = viewModel::applyBankingGovBypassPreset,
+                            onApplyGamesShoppingPreset = viewModel::applyGamesShoppingBypassPreset,
+                            onCheckForUpdates = { viewModel.checkForUpdates(manual = true) }
                         )
                     }
                 }
             }
         }
     }
+
+    val availableUpdate = uiState.availableUpdate
+    if (availableUpdate != null) {
+        AppUpdateDialog(
+            updateInfo = availableUpdate,
+            isDownloading = uiState.isDownloadingUpdate,
+            downloadProgress = uiState.updateDownloadProgress,
+            errorMessage = uiState.updateErrorMessage,
+            hasPendingApkInstall = uiState.pendingInstallApkPath != null,
+            onStartAutoDownload = viewModel::startAutoDownloadAndInstall,
+            onRetryPendingInstall = viewModel::retryPendingApkInstall,
+            onOpenManualUpdatePage = viewModel::openManualUpdatePage,
+            onDismiss = viewModel::dismissUpdateDialog
+        )
+    }
+}
+
+@Composable
+private fun AppUpdateDialog(
+    updateInfo: AppUpdateInfo,
+    isDownloading: Boolean,
+    downloadProgress: Float,
+    errorMessage: String?,
+    hasPendingApkInstall: Boolean,
+    onStartAutoDownload: () -> Unit,
+    onRetryPendingInstall: () -> Unit,
+    onOpenManualUpdatePage: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val apkSizeText = if (updateInfo.apkSizeBytes > 0L) {
+        String.format(Locale.US, "%.1f MB", updateInfo.apkSizeBytes / (1024.0 * 1024.0))
+    } else {
+        null
+    }
+    val fileMetaText = listOfNotNull(
+        updateInfo.apkFileName?.takeIf { it.isNotBlank() },
+        apkSizeText
+    ).joinToString(" • ")
+
+    AlertDialog(
+        onDismissRequest = {
+            if (!isDownloading) {
+                onDismiss()
+            }
+        },
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Yeni Güncelleme Mevcut (${updateInfo.tagName})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Mevcut: v${BuildConfig.VERSION_NAME} → Yeni: v${updateInfo.latestVersion}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (fileMetaText.isNotEmpty()) {
+                    Text(
+                        text = fileMetaText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 180.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Text(
+                        text = updateInfo.releaseNotes.ifBlank { "Sürüm notu paylaşılmamış." },
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(12.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                if (isDownloading) {
+                    val clampedProgress = downloadProgress.coerceIn(0f, 1f)
+                    val percent = (clampedProgress * 100f).toInt()
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        LinearProgressIndicator(
+                            progress = { clampedProgress },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            text = "İndiriliyor… %$percent",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = errorMessage,
+                            modifier = Modifier.padding(10.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (hasPendingApkInstall) {
+                    Button(
+                        onClick = onRetryPendingInstall,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Kuruluma Devam Et",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = onStartAutoDownload,
+                        enabled = !isDownloading && updateInfo.apkDownloadUrl != null,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Oto İndir & Kur",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onOpenManualUpdatePage,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "GitHub'dan Manuel Kur",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (isDownloading) "İndirmeyi İptal Et & Kapat" else "Sonra",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    )
 }
 
 internal object GoodTunnelIcons {

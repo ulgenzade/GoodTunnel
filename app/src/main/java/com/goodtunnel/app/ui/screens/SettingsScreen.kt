@@ -79,7 +79,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.goodtunnel.app.BuildConfig
 import com.goodtunnel.app.dns.DohPreset
+import com.goodtunnel.app.profile.DpiRoutingMode
 import com.goodtunnel.app.profile.SplitTunnelMode
 import com.goodtunnel.app.ui.AppCategory
 import com.goodtunnel.app.ui.InstalledAppInfo
@@ -106,6 +108,10 @@ fun SettingsScreen(
     onAutoStartOnBootChange: (Boolean) -> Unit = {},
     onAddBypassDomain: (String) -> Unit = {},
     onRemoveBypassDomain: (String) -> Unit = {},
+    onDpiRoutingModeChange: (DpiRoutingMode) -> Unit = {},
+    onApplyBankingGovPreset: () -> Unit = {},
+    onApplyGamesShoppingPreset: () -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -441,7 +447,7 @@ fun SettingsScreen(
             }
         }
 
-        // Domain Bazlı DPI İstisnaları (Hostlist Bypass)
+        // Domain Bazlı DPI Kuralları
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
@@ -453,15 +459,53 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Domain Bazlı DPI İstisnaları (Hostlist Bypass)",
+                    text = "Domain Bazlı DPI Kuralları",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Text(
-                    text = "Banka, e-Devlet gibi siteleri DPI ayrıştırmasından hariç tutun. Buradaki alan adları yerel tünelin DPI parçalama işleminden muaf tutulur.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    val dpiModes = listOf(
+                        DpiRoutingMode.ALL_EXCEPT_BYPASS to "Tüm Trafik (İstisnalar Hariç)",
+                        DpiRoutingMode.ONLY_TARGET_DOMAINS to "Yalnızca Engelli Siteler"
+                    )
+                    dpiModes.forEachIndexed { index, (mode, label) ->
+                        SegmentedButton(
+                            selected = uiState.dpiRoutingMode == mode,
+                            onClick = { onDpiRoutingModeChange(mode) },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = dpiModes.size)
+                        ) {
+                            Text(
+                                text = label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                }
+
+                if (uiState.dpiRoutingMode == DpiRoutingMode.ONLY_TARGET_DOMAINS) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Text(
+                            text = "Yalnızca engelli siteler (Discord, Roblox, özel test siteleriniz vb.) DPI ayrıştırmasından geçer; diğer tüm siteler sıfır gecikmeyle doğrudan bağlanır.",
+                            modifier = Modifier.padding(12.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "Banka, e-Devlet gibi siteleri DPI ayrıştırmasından hariç tutun. Buradaki alan adları yerel tünelin DPI parçalama işleminden muaf tutulur.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -486,6 +530,31 @@ fun SettingsScreen(
                         }
                     ) {
                         Text("Ekle")
+                    }
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onApplyBankingGovPreset,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "+ TR Bankalar & e-Devlet",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onApplyGamesShoppingPreset,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "+ Oyunlar & TR Alışveriş",
+                            style = MaterialTheme.typography.labelMedium
+                        )
                     }
                 }
 
@@ -627,6 +696,46 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Pil Kısıtlamasını Kaldır")
+                    }
+                }
+            }
+        }
+
+        // Uygulama Güncellemesi
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Uygulama Güncellemesi",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Mevcut sürüm: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FilledTonalButton(
+                    onClick = onCheckForUpdates,
+                    enabled = !uiState.isCheckingUpdate,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (uiState.isCheckingUpdate) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Kontrol ediliyor…")
+                    } else {
+                        Text("Güncellemeleri Kontrol Et")
                     }
                 }
             }

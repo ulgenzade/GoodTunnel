@@ -723,7 +723,7 @@ class SmartProfileSelector(
     companion object {
         const val DEFAULT_TIMEOUT_MS = 3500
         const val DEFAULT_TEST_PROXY_PORT = 10809
-        private const val MAX_PROFILES_TO_TRY = 7
+        private const val MAX_PROFILES_TO_TRY = 9
         private const val MAX_CONCURRENT_PROBES = 4
         private const val CACHE_TTL_MS = 30 * 60 * 1000L
         private val proxyTestMutex = Mutex()
@@ -747,9 +747,12 @@ class SmartProfileSelector(
             val baseTargets = listOf(
                 ProbeTarget(host = "www.roblox.com", port = 443, category = TargetCategory.ROBLOX_R1),
                 ProbeTarget(host = "apis.roblox.com", port = 443, category = TargetCategory.ROBLOX_R1),
+                ProbeTarget(host = "arkoselabs.com", port = 443, category = TargetCategory.ROBLOX_R1),
                 ProbeTarget(host = "tr.rbxcdn.com", port = 443, category = TargetCategory.ROBLOX_R2),
+                ProbeTarget(host = "rbxinfra.net", port = 443, category = TargetCategory.ROBLOX_R2),
                 ProbeTarget(host = "gamejoin.roblox.com", port = 443, category = TargetCategory.ROBLOX_R3, requiresUdp = true),
                 ProbeTarget(host = "discord.com", port = 443, category = TargetCategory.DISCORD_WEB),
+                ProbeTarget(host = "discord.gg", port = 443, category = TargetCategory.DISCORD_WEB),
                 ProbeTarget(host = "cdn.discordapp.com", port = 443, category = TargetCategory.DISCORD_CDN),
                 ProbeTarget(host = "latency.discord.media", port = 443, category = TargetCategory.DISCORD_VOICE, requiresUdp = true),
                 ProbeTarget(host = "www.wattpad.com", port = 443, category = TargetCategory.BTK_BLOCKED),

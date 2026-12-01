@@ -27,6 +27,8 @@ app/.cxx/
 *.p12
 *.pem
 keystore.properties
+signing.properties
+*-Imza/
 google-services.json
 
 # Yerel referans Windows ikilileri

@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -31,6 +32,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -41,6 +44,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +61,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -86,9 +91,22 @@ import com.goodtunnel.app.ui.MainUiState
 import com.goodtunnel.app.ui.theme.EmeraldConnectedBright
 import com.goodtunnel.app.vpn.VpnState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+enum class DiagnosticsSection(val label: String) {
+    STRATEGY("Strateji & BTK"),
+    SPEEDTEST("Hız Testi"),
+    LEAK_DNS("Sızıntı & DNS")
+}
+
+private fun diagnosticsSectionIndex(section: DiagnosticsSection): Int = when (section) {
+    DiagnosticsSection.STRATEGY -> 1
+    DiagnosticsSection.SPEEDTEST -> 3
+    DiagnosticsSection.LEAK_DNS -> 4
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -109,6 +127,8 @@ fun DiagnosticsScreen(
     onExportDiagnostics: () -> String = { "" },
     onShowMessage: (String) -> Unit = {},
     onClearLiveDns: () -> Unit = {},
+    focusSection: DiagnosticsSection = DiagnosticsSection.STRATEGY,
+    focusSectionTrigger: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -131,8 +151,19 @@ fun DiagnosticsScreen(
     }
     val isVpnActive = uiState.vpnState is VpnState.Connected || uiState.vpnState is VpnState.Connecting
     val isVpnConnected = uiState.vpnState is VpnState.Connected
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    var activeSection by rememberSaveable { mutableStateOf(focusSection) }
+
+    LaunchedEffect(focusSectionTrigger) {
+        if (focusSectionTrigger > 0) {
+            activeSection = focusSection
+            listState.animateScrollToItem(diagnosticsSectionIndex(focusSection))
+        }
+    }
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = 16.dp,
@@ -143,51 +174,43 @@ fun DiagnosticsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "diag_header", contentType = "header") {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "Tanılama ve Probe Testi",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "Gizlilik güvenli canlı olay akışı — trafik içeriği ve tam URL'ler asla loglanmaz.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Tanılama ve Probe Testi",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "Gizlilik güvenli canlı olay akışı — trafik içeriği ve tam URL'ler asla loglanmaz.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DiagnosticsSection.entries.forEach { section ->
+                        FilterChip(
+                            selected = activeSection == section,
+                            onClick = {
+                                activeSection = section
+                                coroutineScope.launch {
+                                    listState.animateScrollToItem(diagnosticsSectionIndex(section))
+                                }
+                            },
+                            label = { Text(text = section.label, maxLines = 1) }
+                        )
+                    }
+                }
             }
         }
 
-        // Hız Testi (Speedtest) Kartı
-        item(key = "speed_test_card", contentType = "speed_test") {
-            SpeedTestCard(
-                speedTestResult = uiState.speedTestResult,
-                isRunning = uiState.isRunningSpeedTest,
-                isVpnConnected = isVpnConnected,
-                onStart = onStartSpeedTest,
-                onCancel = onCancelSpeedTest
-            )
-        }
-
-        // DNS & IPv6 Sızıntı Testi Kartı
-        item(key = "leak_test_card", contentType = "leak_test") {
-            LeakTestCard(
-                leakTestResult = uiState.leakTestResult,
-                isRunning = uiState.isLeakTestRunning,
-                onRunLeakTest = onRunLeakTest
-            )
-        }
-
-        // Canlı Şifreli DNS (DoH) Monitörü (RAM-Only Accordion)
-        item(key = "live_dns_monitor_card", contentType = "live_dns_monitor") {
-            LiveDnsMonitorCard(
-                entries = uiState.liveDnsEntries,
-                isExpanded = isLiveDnsExpanded,
-                onToggleExpand = { isLiveDnsExpanded = !isLiveDnsExpanded },
-                onClear = onClearLiveDns
-            )
-        }
-
-        // BTK Engelli Site & Strateji Ping Testi Kontrol Kartı
+        // BTK Engelli Site & Strateji Ping Testi Kontrol Kartı (Sayfa başı, index 1)
         item(key = "probe_control", contentType = "probe_control") {
             Card(
                 modifier = Modifier
@@ -388,68 +411,15 @@ fun DiagnosticsScreen(
             }
         }
 
-        // Strateji Tarama Sonuçları
-        if (uiState.strategyEvaluations.isNotEmpty()) {
-            item(key = "strategy_section_title", contentType = "section_title") {
-                Text(
-                    text = "Strateji Tarama Sonuçları (${uiState.strategyEvaluations.size} profil)",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-
-            items(
-                items = uiState.strategyEvaluations,
-                key = { eval -> "strategy_eval_${eval.profile.id}" },
-                contentType = { "strategy_evaluation" }
-            ) { eval ->
-                StrategyEvaluationCard(
-                    eval = eval,
-                    isRecommended = uiState.recommendedProfileId == eval.profile.id,
-                    isSelected = uiState.selectedProfile?.id == eval.profile.id,
-                    onApply = { onApplyProfile(eval.profile.id) },
-                    onApplyAndConnect = { onApplyAndConnectProfile(eval.profile) }
-                )
-            }
-        }
-
-        // Dürüst IP/UDP Engel Uyarısı (herhangi bir probe başarısız olduğunda)
-        item(key = "ip_udp_honest_warning", contentType = "warning_card") {
-            AnimatedVisibility(
-                visible = uiState.hasProbeFailure || uiState.isLikelyIpOrUdpBlocked,
-                enter = expandVertically(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                ) + fadeIn(animationSpec = tween(220)),
-                exit = shrinkVertically(
-                    animationSpec = spring(stiffness = Spring.StiffnessMedium)
-                ) + fadeOut(animationSpec = tween(160))
+        // Strateji Tarama Sonuçları + Probe Özeti/Akordeon + Dürüst Engel Uyarısı (index 2, sabit)
+        item(key = "probe_details", contentType = "probe_details") {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                HonestBlockWarningCard(
-                    allFailed = uiState.allProbesFailed,
-                    summary = uiState.selectorSummary
-                )
-            }
-        }
-
-        // Probe Sonuçları (Açılır-Kapanır)
-        if (uiState.probeResults.isNotEmpty()) {
-            item(key = "probe_summary_header", contentType = "probe_summary") {
-                ProbeSummaryHeaderCard(
-                    passed = passedProbeCount,
-                    total = uiState.probeResults.size,
-                    failedProbes = failedProbes,
-                    isExpanded = isProbeListExpanded,
-                    onToggleExpand = { isProbeListExpanded = !isProbeListExpanded }
-                )
-            }
-
-            item(key = "probe_results_expandable", contentType = "probe_results_list") {
+                // Strateji Tarama Sonuçları
                 AnimatedVisibility(
-                    visible = isProbeListExpanded,
+                    visible = uiState.strategyEvaluations.isNotEmpty(),
                     enter = expandVertically(
                         animationSpec = spring(
                             dampingRatio = Spring.DampingRatioNoBouncy,
@@ -460,17 +430,108 @@ fun DiagnosticsScreen(
                         animationSpec = spring(stiffness = Spring.StiffnessMedium)
                     ) + fadeOut(animationSpec = tween(160))
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        uiState.probeResults.forEach { probe ->
-                            ProbeResultRow(probe = probe)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Strateji Tarama Sonuçları (${uiState.strategyEvaluations.size} profil)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                        uiState.strategyEvaluations.forEach { eval ->
+                            StrategyEvaluationCard(
+                                eval = eval,
+                                isRecommended = uiState.recommendedProfileId == eval.profile.id,
+                                isSelected = uiState.selectedProfile?.id == eval.profile.id,
+                                onApply = { onApplyProfile(eval.profile.id) },
+                                onApplyAndConnect = { onApplyAndConnectProfile(eval.profile) }
+                            )
                         }
                     }
+                }
+
+                // Probe Sonuçları (Açılır-Kapanır)
+                if (uiState.probeResults.isNotEmpty()) {
+                    ProbeSummaryHeaderCard(
+                        passed = passedProbeCount,
+                        total = uiState.probeResults.size,
+                        failedProbes = failedProbes,
+                        isExpanded = isProbeListExpanded,
+                        onToggleExpand = { isProbeListExpanded = !isProbeListExpanded }
+                    )
+
+                    AnimatedVisibility(
+                        visible = isProbeListExpanded,
+                        enter = expandVertically(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        ) + fadeIn(animationSpec = tween(220)),
+                        exit = shrinkVertically(
+                            animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                        ) + fadeOut(animationSpec = tween(160))
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            uiState.probeResults.forEach { probe ->
+                                ProbeResultRow(probe = probe)
+                            }
+                        }
+                    }
+                }
+
+                // Dürüst IP/UDP Engel Uyarısı (herhangi bir probe başarısız olduğunda)
+                AnimatedVisibility(
+                    visible = uiState.hasProbeFailure || uiState.isLikelyIpOrUdpBlocked,
+                    enter = expandVertically(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    ) + fadeIn(animationSpec = tween(220)),
+                    exit = shrinkVertically(
+                        animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                    ) + fadeOut(animationSpec = tween(160))
+                ) {
+                    HonestBlockWarningCard(
+                        allFailed = uiState.allProbesFailed,
+                        summary = uiState.selectorSummary
+                    )
                 }
             }
         }
 
+        // Hız Testi (Speedtest) Kartı (index 3)
+        item(key = "speed_test_card", contentType = "speed_test") {
+            SpeedTestCard(
+                speedTestResult = uiState.speedTestResult,
+                isRunning = uiState.isRunningSpeedTest,
+                isVpnConnected = isVpnConnected,
+                onStart = onStartSpeedTest,
+                onCancel = onCancelSpeedTest
+            )
+        }
+
+        // DNS & IPv6 Sızıntı Testi Kartı (index 4)
+        item(key = "leak_test_card", contentType = "leak_test") {
+            LeakTestCard(
+                leakTestResult = uiState.leakTestResult,
+                isRunning = uiState.isLeakTestRunning,
+                onRunLeakTest = onRunLeakTest
+            )
+        }
+
+        // Canlı Şifreli DNS (DoH) Monitörü (RAM-Only Accordion, index 5)
+        item(key = "live_dns_monitor_card", contentType = "live_dns_monitor") {
+            LiveDnsMonitorCard(
+                entries = uiState.liveDnsEntries,
+                isExpanded = isLiveDnsExpanded,
+                onToggleExpand = { isLiveDnsExpanded = !isLiveDnsExpanded },
+                onClear = onClearLiveDns
+            )
+        }
+
         // Canlı Olay Akışı Başlığı
-        item(key = "events_section_title", contentType = "section_title") {
+        item(key = "events_header", contentType = "section_title") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

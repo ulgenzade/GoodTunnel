@@ -131,5 +131,43 @@
     },
     "tags": ["TR", "Alternatif", "DusukGecikme"],
     "verifiedOn": []
+  },
+  {
+    "schemaVersion": 1,
+    "id": "tr-auto-torst",
+    "name": "TR Akıllı Desync (Auto-Torst)",
+    "description": "Bağlantı sıfırlanırsa otomatik yedek stratejiye geçen akıllı TCP/TLS ayrıştırma profili.",
+    "ciadpiArgs": ["--split", "1", "--disorder", "3+s", "--mod-http", "h,d", "--auto", "torst", "--tlsrec", "1+s"],
+    "udp": {
+      "mode": "udp",
+      "dropQuic": true
+    },
+    "dns": {
+      "type": "doh",
+      "server": "cloudflare",
+      "endpoint": "https://1.1.1.1/dns-query",
+      "bootstrapIp": "1.1.1.1"
+    },
+    "tags": ["TR", "Akilli", "Onerilen"],
+    "verifiedOn": []
+  },
+  {
+    "schemaVersion": 1,
+    "id": "tr-mobil-ttl",
+    "name": "TR Mobil & Kablonet (TTL)",
+    "description": "Mobil hatlar ve Kablonet için sahte paket + TTL tabanlı hafif ayrıştırma profili.",
+    "ciadpiArgs": ["--fake", "-1", "--ttl", "4", "--split", "1+s", "--auto", "torst"],
+    "udp": {
+      "mode": "udp",
+      "dropQuic": true
+    },
+    "dns": {
+      "type": "doh",
+      "server": "cloudflare",
+      "endpoint": "https://1.1.1.1/dns-query",
+      "bootstrapIp": "1.1.1.1"
+    },
+    "tags": ["TR", "Mobil", "Kablonet"],
+    "verifiedOn": []
   }
 ]
