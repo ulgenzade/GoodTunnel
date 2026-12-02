@@ -9,13 +9,13 @@ import androidx.compose.ui.graphics.Color
 
 private val DarkColorScheme = darkColorScheme(
     primary = CyberTealDark,
-    onPrimary = Color(0xFF00201A),
+    onPrimary = Color(0xFF09090B),
     primaryContainer = CyberTealContainerDark,
-    onPrimaryContainer = Color(0xFF7AF8D4),
+    onPrimaryContainer = Color(0xFFFAFAFA),
     secondary = NetworkBlueDark,
-    onSecondary = Color(0xFF001E2E),
+    onSecondary = Color(0xFF09090B),
     secondaryContainer = NetworkBlueContainerDark,
-    onSecondaryContainer = Color(0xFFBAE6FD),
+    onSecondaryContainer = Color(0xFFE4E4E7),
     tertiary = ShieldAmberDark,
     onTertiary = Color(0xFF281900),
     tertiaryContainer = ShieldAmberContainerDark,
@@ -31,22 +31,22 @@ private val DarkColorScheme = darkColorScheme(
     surfaceVariant = DarkSurfaceVariant,
     onSurfaceVariant = DarkTextSecondary,
     surfaceContainerLowest = DarkBackground,
-    surfaceContainerLow = DarkSurface,
+    surfaceContainerLow = Color(0xFF0D0D10),
     surfaceContainer = DarkSurfaceVariant,
     surfaceContainerHigh = DarkSurfaceHigh,
     outline = DarkOutline,
-    outlineVariant = Color(0xFF1F2A3D)
+    outlineVariant = Color(0xFF202026)
 )
 
 private val LightColorScheme = lightColorScheme(
     primary = CyberTealLight,
     onPrimary = Color.White,
     primaryContainer = CyberTealContainerLight,
-    onPrimaryContainer = Color(0xFF00211A),
+    onPrimaryContainer = Color(0xFF09090B),
     secondary = NetworkBlueLight,
     onSecondary = Color.White,
     secondaryContainer = NetworkBlueContainerLight,
-    onSecondaryContainer = Color(0xFF082F49),
+    onSecondaryContainer = Color(0xFF18181B),
     tertiary = ShieldAmberLight,
     onTertiary = Color.White,
     tertiaryContainer = ShieldAmberContainerLight,
@@ -66,7 +66,7 @@ private val LightColorScheme = lightColorScheme(
     surfaceContainer = LightSurfaceVariant,
     surfaceContainerHigh = LightSurfaceHigh,
     outline = LightOutline,
-    outlineVariant = Color(0xFFD5DFEC)
+    outlineVariant = Color(0xFFE4E4E7)
 )
 
 @Composable

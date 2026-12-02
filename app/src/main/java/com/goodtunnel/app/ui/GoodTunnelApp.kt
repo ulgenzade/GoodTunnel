@@ -31,6 +31,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -157,7 +158,7 @@ fun GoodTunnelApp(
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Surface(
-                            modifier = Modifier.size(10.dp),
+                            modifier = Modifier.size(8.dp),
                             shape = CircleShape,
                             color = statusDotColor
                         ) {}
@@ -172,42 +173,49 @@ fun GoodTunnelApp(
             )
         },
         bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface
-            ) {
-                GoodTunnelTab.entries.forEach { tab ->
-                    val selected = tab == activeTab
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = { activeTab = tab },
-                        icon = {
-                            Icon(
-                                imageVector = when (tab) {
-                                    GoodTunnelTab.CONNECT -> GoodTunnelIcons.Shield
-                                    GoodTunnelTab.PROFILES -> GoodTunnelIcons.Layers
-                                    GoodTunnelTab.DIAGNOSTICS -> GoodTunnelIcons.ActivityPulse
-                                    GoodTunnelTab.SETTINGS -> GoodTunnelIcons.Sliders
-                                },
-                                contentDescription = tab.label,
-                                modifier = Modifier.size(22.dp)
+            Column {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    tonalElevation = 0.dp
+                ) {
+                    GoodTunnelTab.entries.forEach { tab ->
+                        val selected = tab == activeTab
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = { activeTab = tab },
+                            icon = {
+                                Icon(
+                                    imageVector = when (tab) {
+                                        GoodTunnelTab.CONNECT -> GoodTunnelIcons.Shield
+                                        GoodTunnelTab.PROFILES -> GoodTunnelIcons.Layers
+                                        GoodTunnelTab.DIAGNOSTICS -> GoodTunnelIcons.ActivityPulse
+                                        GoodTunnelTab.SETTINGS -> GoodTunnelIcons.Sliders
+                                    },
+                                    contentDescription = tab.label,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onSurface,
+                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                indicatorColor = MaterialTheme.colorScheme.surfaceVariant,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        },
-                        label = {
-                            Text(
-                                text = tab.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1
-                            )
-                        },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    )
+                    }
                 }
             }
         }

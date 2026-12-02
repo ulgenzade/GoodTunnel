@@ -21,8 +21,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,13 +37,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -64,21 +60,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.goodtunnel.app.ui.GoodTunnelIcons
 import com.goodtunnel.app.ui.MainUiState
+import com.goodtunnel.app.ui.theme.EmeraldConnected
 import com.goodtunnel.app.ui.theme.EmeraldConnectedBright
 import com.goodtunnel.app.vpn.VpnState
 import java.util.Locale
 import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     uiState: MainUiState,
@@ -146,172 +144,120 @@ fun HomeScreen(
             }
         }
 
-        // Aktif Profil Özeti Kartı
-        Card(
+        // Birleşik Aktif Profil ve QUIC Ayar Yüzeyi
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            ),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Aktif Profil",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
                             text = selectedProfile?.name ?: "Profil yükleniyor...",
                             style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        if (selectedProfile != null) {
+                            val dnsInfo = when (vpnState) {
+                                is VpnState.Connected -> vpnState.activeDns
+                                else -> uiState.selectedDnsPreset.displayName
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "$dnsInfo • UDP: ${selectedProfile.udp.mode}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    OutlinedButton(onClick = onOpenProfiles) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    TextButton(onClick = onOpenProfiles) {
                         Text("Değiştir")
                     }
                 }
 
-                if (selectedProfile != null) {
-                    if (selectedProfile.tags.isNotEmpty()) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            selectedProfile.tags.forEach { tag ->
-                                AssistChip(
-                                    onClick = onOpenProfiles,
-                                    label = {
-                                        Text(
-                                            text = tag,
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                    },
-                                    colors = AssistChipDefaults.assistChipColors(
-                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                        labelColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    ),
-                                    border = null
-                                )
-                            }
-                        }
-                    }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = selectedProfile.ciadpiArgs.joinToString(" ").ifBlank { "(varsayılan argüman)" },
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                            color = MaterialTheme.colorScheme.secondary
+                            text = "QUIC (UDP/443) Engelle",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        val dnsInfo = when (vpnState) {
-                            is VpnState.Connected -> vpnState.activeDns
-                            else -> uiState.selectedDnsPreset.displayName
-                        }
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "DNS: $dnsInfo",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "UDP: ${selectedProfile.udp.mode}",
+                            text = "Tarayıcıları HTTP/3 yerine TCP/TLS kullanmaya zorlar. Bazı DPI engellerini aşmayı kolaylaştırır.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = uiState.vpnState is VpnState.Disconnected,
-                    enter = expandVertically(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(220)),
-                    exit = shrinkVertically(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(150))
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = onFindAndConnectBestProfile,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Tara & Bağlan")
-                        }
-                        FilledTonalButton(
-                            onClick = onFindBestProfile,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("En İyi Profili Bul (Oto-Test)")
+                        if (vpnState is VpnState.Connected && vpnState.dropQuic != uiState.effectiveDropQuic) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Değişiklik için bağlantıyı yeniden başlatın.",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
                         }
                     }
+                    Switch(
+                        checked = uiState.effectiveDropQuic,
+                        onCheckedChange = onToggleDropQuic
+                    )
                 }
             }
         }
 
-        // QUIC (UDP/443) Hızlı Anahtarı
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        AnimatedVisibility(
+            visible = uiState.vpnState is VpnState.Disconnected,
+            enter = expandVertically(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(220)),
+            exit = shrinkVertically(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(150))
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Button(
+                    onClick = onFindAndConnectBestProfile,
+                    modifier = Modifier.weight(1f)
+                ) {
                     Text(
-                        text = "QUIC (UDP/443) Engelle",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = "Tara & Bağlan",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Tarayıcıları HTTP/3 yerine TCP/TLS kullanmaya zorlar. Bazı DPI engellerini aşmayı kolaylaştırır.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (vpnState is VpnState.Connected && vpnState.dropQuic != uiState.effectiveDropQuic) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Değişiklik için bağlantıyı yeniden başlatın.",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.tertiary
-                        )
-                    }
                 }
-                Switch(
-                    checked = uiState.effectiveDropQuic,
-                    onCheckedChange = onToggleDropQuic
-                )
+                OutlinedButton(
+                    onClick = onFindBestProfile,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "En İyi Profili Bul",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
@@ -333,16 +279,18 @@ private fun ConnectionPowerControl(
 ) {
     val isConnected = vpnState is VpnState.Connected
     val isConnecting = vpnState is VpnState.Connecting
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
-    val disconnectedBorder = Color(0xFF475569)
-    val disconnectedBg = Color(0xFF1E293B)
-    val disconnectedContent = Color(0xFFCBD5E1)
-    val connectingAmber = Color(0xFFF59E0B)
-    val connectedContent = Color(0xFF042F2E)
+    val disconnectedBorder = MaterialTheme.colorScheme.primary
+    val disconnectedBg = MaterialTheme.colorScheme.surface
+    val disconnectedContent = MaterialTheme.colorScheme.onSurface
+    val connectingAmber = MaterialTheme.colorScheme.tertiary
+    val connectedAccent = if (isDark) EmeraldConnectedBright else EmeraldConnected
+    val connectedBg = if (isDark) Color(0xFF122619) else Color(0xFFDCFCE7)
 
     val borderColor by animateColorAsState(
         targetValue = when (vpnState) {
-            is VpnState.Connected -> EmeraldConnectedBright
+            is VpnState.Connected -> connectedAccent
             is VpnState.Connecting -> connectingAmber
             is VpnState.Error -> MaterialTheme.colorScheme.error
             VpnState.Disconnected -> disconnectedBorder
@@ -353,7 +301,7 @@ private fun ConnectionPowerControl(
 
     val containerColor by animateColorAsState(
         targetValue = when (vpnState) {
-            is VpnState.Connected -> EmeraldConnectedBright
+            is VpnState.Connected -> connectedBg
             is VpnState.Connecting -> connectingAmber.copy(alpha = 0.14f)
             is VpnState.Error -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
             VpnState.Disconnected -> disconnectedBg
@@ -364,7 +312,7 @@ private fun ConnectionPowerControl(
 
     val contentColor by animateColorAsState(
         targetValue = when (vpnState) {
-            is VpnState.Connected -> connectedContent
+            is VpnState.Connected -> connectedAccent
             is VpnState.Connecting -> connectingAmber
             is VpnState.Error -> MaterialTheme.colorScheme.error
             VpnState.Disconnected -> disconnectedContent
@@ -402,8 +350,8 @@ private fun ConnectionPowerControl(
         label = "connected_pulse_scale"
     )
     val connectedPulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.16f,
-        targetValue = 0.34f,
+        initialValue = 0.08f,
+        targetValue = 0.24f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -434,8 +382,8 @@ private fun ConnectionPowerControl(
                         alpha = if (isConnecting) connectingPulseAlpha else connectedPulseAlpha
                     },
                 shape = CircleShape,
-                color = if (isConnected) EmeraldConnectedBright else Color.Transparent,
-                border = if (isConnected) null else BorderStroke(2.dp, borderColor)
+                color = Color.Transparent,
+                border = BorderStroke(1.dp, borderColor)
             ) {}
         }
 
@@ -450,8 +398,8 @@ private fun ConnectionPowerControl(
             modifier = Modifier.size(156.dp),
             shape = CircleShape,
             color = containerColor,
-            border = BorderStroke(2.5.dp, borderColor),
-            tonalElevation = 4.dp
+            border = BorderStroke(1.5.dp, borderColor),
+            tonalElevation = 0.dp
         ) {
             Column(
                 modifier = Modifier
@@ -678,44 +626,28 @@ private fun LiveTrafficCard(
     rxBytes: Long,
     txBytes: Long
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val downloadAccent = if (isDark) EmeraldConnectedBright else EmeraldConnected
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
-        border = BorderStroke(1.dp, EmeraldConnectedBright.copy(alpha = 0.4f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Canlı Trafik",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = EmeraldConnectedBright.copy(alpha = 0.14f)
-                ) {
-                    Text(
-                        text = "Anlık",
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = EmeraldConnectedBright
-                    )
-                }
-            }
+            Text(
+                text = "Canlı Trafik",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -725,7 +657,7 @@ private fun LiveTrafficCard(
                 TrafficStatColumn(
                     label = "İndirme",
                     icon = Icons.Rounded.ArrowDownward,
-                    accentColor = EmeraldConnectedBright,
+                    accentColor = downloadAccent,
                     speedText = formatSpeed(rxSpeedBps),
                     totalText = "Toplam: ${formatBytes(rxBytes)}",
                     modifier = Modifier.weight(1f)
@@ -741,7 +673,7 @@ private fun LiveTrafficCard(
                 TrafficStatColumn(
                     label = "Yükleme",
                     icon = Icons.Rounded.ArrowUpward,
-                    accentColor = MaterialTheme.colorScheme.secondary,
+                    accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     speedText = formatSpeed(txSpeedBps),
                     totalText = "Toplam: ${formatBytes(txBytes)}",
                     modifier = Modifier.weight(1f)
