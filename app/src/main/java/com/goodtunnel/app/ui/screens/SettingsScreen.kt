@@ -7,6 +7,12 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -91,6 +97,12 @@ import com.goodtunnel.app.ui.MainUiState
 import com.goodtunnel.app.ui.theme.EmeraldConnected
 import com.goodtunnel.app.ui.theme.EmeraldConnectedBright
 
+private enum class SettingsCategory(val label: String) {
+    NETWORK("Ağ & DNS"),
+    ROUTING("Yönlendirme"),
+    SYSTEM("Sistem & Yedek")
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
@@ -129,6 +141,7 @@ fun SettingsScreen(
     var isIgnoringBatteryOptimizations by remember {
         mutableStateOf(isBatteryOptimizationIgnored(context))
     }
+    var activeCategory by rememberSaveable { mutableStateOf(SettingsCategory.NETWORK) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         isIgnoringBatteryOptimizations = isBatteryOptimizationIgnored(context)
@@ -354,651 +367,751 @@ fun SettingsScreen(
             }
         }
 
-        // Şifreli DNS (DoH) Seçimi
-        Card(
+        // 3'lü Segmented Kategori Kontrolü
+        Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(
-                    text = "Şifreli DNS (DoH)",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "DNS tabanlı engellemeleri ve DNS zehirlenmesini önlemek için şifreli DNS (HTTPS üzerinden DNS) çözümleyicisi seçin.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                uiState.selectedProfile?.let { profile ->
-                    Text(
-                        text = "Seçili profil DNS'i: ${profile.dns.type.uppercase()} • ${profile.dns.server}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary
+                SettingsCategory.entries.forEach { category ->
+                    val selected = activeCategory == category
+                    val pillBg by animateColorAsState(
+                        targetValue = if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
+                        animationSpec = tween(180),
+                        label = "settings_cat_bg_${category.name}"
                     )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onUseProfileDnsChange(!uiState.useProfileDns) }
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
+                    val fgColor by animateColorAsState(
+                        targetValue = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = tween(180),
+                        label = "settings_cat_fg_${category.name}"
+                    )
+                    Box(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(end = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(pillBg)
+                            .clickable { activeCategory = category }
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Profil DNS'ini Önceliklendir",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface
+                            text = category.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = fgColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = "Açıkken seçili profilin kendi DoH ayarı genel önayarın yerine kullanılır.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = uiState.useProfileDns,
-                        onCheckedChange = onUseProfileDnsChange
-                    )
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                DohPreset.entries.forEach { preset ->
-                    val selected = preset.id == uiState.selectedDnsPresetId
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectDnsPreset(preset.id) }
-                            .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = selected,
-                            onClick = { onSelectDnsPreset(preset.id) }
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = preset.displayName,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "DoH: ${preset.dohUrl}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                     }
                 }
             }
         }
 
-        // Split Tunneling — Uygulama Seçimi / Dışlama
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
+        AnimatedContent(
+            targetState = activeCategory,
+            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+            label = "settings_category_content"
+        ) { category ->
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text(
-                    text = "Split Tunneling (Bölünmüş Tünelleme)",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    val modes = listOf(
-                        SplitTunnelMode.EXCLUDE to "Dışla (Hariç Tut)",
-                        SplitTunnelMode.INCLUDE to "Yalnızca Seçilenler"
-                    )
-                    modes.forEachIndexed { index, (mode, label) ->
-                        SegmentedButton(
-                            selected = uiState.splitTunnelMode == mode,
-                            onClick = { onSplitTunnelModeChange(mode) },
-                            shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size)
+                when (category) {
+                    SettingsCategory.NETWORK -> {
+                        // Şifreli DNS (DoH) Seçimi
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
-                            Text(
-                                text = label,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
-                    }
-                }
-
-                Text(
-                    text = when (uiState.splitTunnelMode) {
-                        SplitTunnelMode.EXCLUDE ->
-                            "Listelenen uygulamalar VPN tüneli dışında tutulur. Değişiklikler yeniden bağlanınca uygulanır."
-                        SplitTunnelMode.INCLUDE ->
-                            "Yalnızca listelenen uygulamaların trafiği VPN tünelinden geçirilir. Değişiklikler yeniden bağlanınca uygulanır."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                FilledTonalButton(
-                    onClick = {
-                        onLoadInstalledApps()
-                        showAppsPickerDialog = true
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Uygulama Seç (${uiState.disallowedPackages.size} seçili)")
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = packageInput,
-                        onValueChange = { packageInput = it },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        label = { Text("Paket adı") },
-                        placeholder = { Text("ör. com.garanti.cepsubesi") }
-                    )
-                    Button(
-                        onClick = {
-                            val trimmed = packageInput.trim()
-                            onAddDisallowedPackage(packageInput)
-                            if (trimmed.isNotEmpty() && trimmed.contains('.') && !trimmed.contains(' ')) {
-                                packageInput = ""
-                            }
-                        }
-                    ) {
-                        Text("Ekle")
-                    }
-                }
-
-                if (uiState.disallowedPackages.isEmpty()) {
-                    Text(
-                        text = when (uiState.splitTunnelMode) {
-                            SplitTunnelMode.EXCLUDE ->
-                                "Dışlanan uygulama yok — cihazdaki tüm uygulamaların trafiği tünelden geçirilir."
-                            SplitTunnelMode.INCLUDE ->
-                                "Henüz uygulama seçilmedi — yalnızca seçilenler modunda kullanmak için uygulama ekleyin."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    val sortedPackages = remember(uiState.disallowedPackages) {
-                        uiState.disallowedPackages.sorted()
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        sortedPackages.forEach { pkg ->
-                            InputChip(
-                                selected = true,
-                                onClick = { onRemoveDisallowedPackage(pkg) },
-                                label = {
-                                    Text(
-                                        text = "$pkg  ✕",
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Akıllı Ağ Geçişi (Smart Roaming)
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Akıllı Ağ Geçişi (Smart Roaming)",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onAutoSwitchChange(!uiState.autoSwitchOnNetworkChange) }
-                        .padding(vertical = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "Ağ Değişiminde Otomatik Geçiş",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Wi-Fi ve mobil veri arasında geçiş yapıldığında o ağ için en iyi bilinen profile otomatik geçer.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = uiState.autoSwitchOnNetworkChange,
-                        onCheckedChange = onAutoSwitchChange
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = onClearNetworkCache,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Ağ Profil Önbelleğini Temizle")
-                }
-            }
-        }
-
-        // Domain Bazlı DPI Kuralları
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Domain Bazlı DPI Kuralları",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    val dpiModes = listOf(
-                        DpiRoutingMode.ALL_EXCEPT_BYPASS to "Tüm Trafik (İstisnalar Hariç)",
-                        DpiRoutingMode.ONLY_TARGET_DOMAINS to "Yalnızca Engelli Siteler"
-                    )
-                    dpiModes.forEachIndexed { index, (mode, label) ->
-                        SegmentedButton(
-                            selected = uiState.dpiRoutingMode == mode,
-                            onClick = { onDpiRoutingModeChange(mode) },
-                            shape = SegmentedButtonDefaults.itemShape(index = index, count = dpiModes.size)
-                        ) {
-                            Text(
-                                text = label,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
-                    }
-                }
-
-                if (uiState.dpiRoutingMode == DpiRoutingMode.ONLY_TARGET_DOMAINS) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Text(
-                            text = "Yalnızca engelli siteler (Discord, Roblox, özel test siteleriniz vb.) DPI ayrıştırmasından geçer; diğer tüm siteler sıfır gecikmeyle doğrudan bağlanır.",
-                            modifier = Modifier.padding(12.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                    }
-                } else {
-                    Text(
-                        text = "Banka, e-Devlet gibi siteleri DPI ayrıştırmasından hariç tutun. Buradaki alan adları yerel tünelin DPI parçalama işleminden muaf tutulur.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = bypassDomainInput,
-                        onValueChange = { bypassDomainInput = it },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        label = { Text("Alan adı") },
-                        placeholder = { Text("ör. turkiye.gov.tr") }
-                    )
-                    Button(
-                        onClick = {
-                            val trimmed = bypassDomainInput.trim()
-                            onAddBypassDomain(bypassDomainInput)
-                            if (trimmed.isNotEmpty() && trimmed.contains('.') && !trimmed.contains(' ')) {
-                                bypassDomainInput = ""
-                            }
-                        }
-                    ) {
-                        Text("Ekle")
-                    }
-                }
-
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilledTonalButton(
-                        onClick = onApplyBankingGovPreset,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = "+ TR Bankalar & e-Devlet",
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                    FilledTonalButton(
-                        onClick = onApplyGamesShoppingPreset,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = "+ Oyunlar & TR Alışveriş",
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                }
-
-                if (uiState.bypassDomains.isEmpty()) {
-                    Text(
-                        text = "Henüz hariç tutulan alan adı eklenmedi.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    val sortedBypassDomains = remember(uiState.bypassDomains) {
-                        uiState.bypassDomains.sorted()
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        sortedBypassDomains.forEach { domain ->
-                            InputChip(
-                                selected = true,
-                                onClick = { onRemoveBypassDomain(domain) },
-                                label = {
-                                    Text(
-                                        text = "$domain  ✕",
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Sistem & Pil Yönetimi
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Sistem & Pil Yönetimi",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onAutoStartOnBootChange(!uiState.autoStartOnBoot) }
-                        .padding(vertical = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "Cihaz Açılışında Otomatik Başlat",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Telefon yeniden başlatıldığında son seçili profil ile VPN bağlantısını otomatik başlatır.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = uiState.autoStartOnBoot,
-                        onCheckedChange = onAutoStartOnBootChange
-                    )
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Pil Optimizasyonu",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    if (isIgnoringBatteryOptimizations) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = EmeraldConnected.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, EmeraldConnected.copy(alpha = 0.45f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Surface(
-                                    modifier = Modifier.size(8.dp),
-                                    shape = CircleShape,
-                                    color = EmeraldConnected
-                                ) {}
                                 Text(
-                                    text = "Pil Optimizasyonu Muaf",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = EmeraldConnected
+                                    text = "Şifreli DNS (DoH)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "DNS tabanlı engellemeleri ve DNS zehirlenmesini önlemek için şifreli DNS (HTTPS üzerinden DNS) çözümleyicisi seçin.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                uiState.selectedProfile?.let { profile ->
+                                    Text(
+                                        text = "Seçili profil DNS'i: ${profile.dns.type.uppercase()} • ${profile.dns.server}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onUseProfileDnsChange(!uiState.useProfileDns) }
+                                        .padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "Profil DNS'ini Önceliklendir",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Açıkken seçili profilin kendi DoH ayarı genel önayarın yerine kullanılır.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = uiState.useProfileDns,
+                                        onCheckedChange = onUseProfileDnsChange
+                                    )
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                DohPreset.entries.forEach { preset ->
+                                    val selected = preset.id == uiState.selectedDnsPresetId
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onSelectDnsPreset(preset.id) }
+                                            .padding(vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        RadioButton(
+                                            selected = selected,
+                                            onClick = { onSelectDnsPreset(preset.id) }
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = preset.displayName,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "DoH: ${preset.dohUrl}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Akıllı Ağ Geçişi (Smart Roaming)
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Akıllı Ağ Geçişi (Smart Roaming)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Aktif ağ: ${uiState.activeNetworkLabel}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "Kayıtlı ağ: ${uiState.savedNetworkCount}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = connectedGreen,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onAutoSwitchChange(!uiState.autoSwitchOnNetworkChange) }
+                                        .padding(vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "Ağ Değişiminde Otomatik Geçiş",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Wi-Fi ve mobil veri arasında geçiş yapıldığında o ağ için kaydedilmiş profile otomatik geçer.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = uiState.autoSwitchOnNetworkChange,
+                                        onCheckedChange = onAutoSwitchChange
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = onClearNetworkCache,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Ağ Profil Önbelleğini Temizle")
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsCategory.ROUTING -> {
+                        // Split Tunneling — Uygulama Seçimi / Dışlama
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Split Tunneling (Bölünmüş Tünelleme)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+
+                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                    val modes = listOf(
+                                        SplitTunnelMode.EXCLUDE to "Hariç Tut",
+                                        SplitTunnelMode.INCLUDE to "Sadece Seçili"
+                                    )
+                                    modes.forEachIndexed { index, (mode, label) ->
+                                        SegmentedButton(
+                                            selected = uiState.splitTunnelMode == mode,
+                                            onClick = { onSplitTunnelModeChange(mode) },
+                                            shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size)
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Text(
+                                    text = when (uiState.splitTunnelMode) {
+                                        SplitTunnelMode.EXCLUDE ->
+                                            "Listelenen uygulamalar VPN tüneli dışında tutulur. Değişiklikler yeniden bağlanınca uygulanır."
+                                        SplitTunnelMode.INCLUDE ->
+                                            "Yalnızca listelenen uygulamaların trafiği VPN tünelinden geçirilir. Değişiklikler yeniden bağlanınca uygulanır."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                FilledTonalButton(
+                                    onClick = {
+                                        onLoadInstalledApps()
+                                        showAppsPickerDialog = true
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Uygulama Seç (${uiState.disallowedPackages.size} seçili)")
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = packageInput,
+                                        onValueChange = { packageInput = it },
+                                        modifier = Modifier.weight(1f),
+                                        singleLine = true,
+                                        label = { Text("Paket adı") },
+                                        placeholder = { Text("ör. com.garanti.cepsubesi") }
+                                    )
+                                    Button(
+                                        onClick = {
+                                            val trimmed = packageInput.trim()
+                                            onAddDisallowedPackage(packageInput)
+                                            if (trimmed.isNotEmpty() && trimmed.contains('.') && !trimmed.contains(' ')) {
+                                                packageInput = ""
+                                            }
+                                        }
+                                    ) {
+                                        Text("Ekle")
+                                    }
+                                }
+
+                                if (uiState.disallowedPackages.isEmpty()) {
+                                    Text(
+                                        text = when (uiState.splitTunnelMode) {
+                                            SplitTunnelMode.EXCLUDE ->
+                                                "Dışlanan uygulama yok — cihazdaki tüm uygulamaların trafiği tünelden geçirilir."
+                                            SplitTunnelMode.INCLUDE ->
+                                                "Henüz uygulama seçilmedi — yalnızca seçilenler modunda kullanmak için uygulama ekleyin."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    val sortedPackages = remember(uiState.disallowedPackages) {
+                                        uiState.disallowedPackages.sorted()
+                                    }
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        sortedPackages.forEach { pkg ->
+                                            InputChip(
+                                                selected = true,
+                                                onClick = { onRemoveDisallowedPackage(pkg) },
+                                                label = {
+                                                    Text(
+                                                        text = "$pkg  ✕",
+                                                        style = MaterialTheme.typography.labelMedium
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Domain Bazlı DPI Kuralları
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Domain Bazlı DPI Kuralları",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+
+                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                    val dpiModes = listOf(
+                                        DpiRoutingMode.ALL_EXCEPT_BYPASS to "Tümü (İstisna)",
+                                        DpiRoutingMode.ONLY_TARGET_DOMAINS to "Sadece Hedefler"
+                                    )
+                                    dpiModes.forEachIndexed { index, (mode, label) ->
+                                        SegmentedButton(
+                                            selected = uiState.dpiRoutingMode == mode,
+                                            onClick = { onDpiRoutingModeChange(mode) },
+                                            shape = SegmentedButtonDefaults.itemShape(index = index, count = dpiModes.size)
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (uiState.dpiRoutingMode == DpiRoutingMode.ONLY_TARGET_DOMAINS) {
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                    ) {
+                                        Text(
+                                            text = "Yalnızca engelli siteler (Discord, Roblox, özel test siteleriniz vb.) DPI ayrıştırmasından geçer; diğer tüm siteler sıfır gecikmeyle doğrudan bağlanır.",
+                                            modifier = Modifier.padding(12.dp),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = "Banka, e-Devlet gibi siteleri DPI ayrıştırmasından hariç tutun. Buradaki alan adları yerel tünelin DPI parçalama işleminden muaf tutulur.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = bypassDomainInput,
+                                        onValueChange = { bypassDomainInput = it },
+                                        modifier = Modifier.weight(1f),
+                                        singleLine = true,
+                                        label = { Text("Alan adı") },
+                                        placeholder = { Text("ör. turkiye.gov.tr") }
+                                    )
+                                    Button(
+                                        onClick = {
+                                            val trimmed = bypassDomainInput.trim()
+                                            onAddBypassDomain(bypassDomainInput)
+                                            if (trimmed.isNotEmpty() && trimmed.contains('.') && !trimmed.contains(' ')) {
+                                                bypassDomainInput = ""
+                                            }
+                                        }
+                                    ) {
+                                        Text("Ekle")
+                                    }
+                                }
+
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = onApplyBankingGovPreset,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = "+ TR Bankalar & e-Devlet",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                    FilledTonalButton(
+                                        onClick = onApplyGamesShoppingPreset,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = "+ Oyunlar & TR Alışveriş",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                }
+
+                                if (uiState.bypassDomains.isEmpty()) {
+                                    Text(
+                                        text = "Henüz hariç tutulan alan adı eklenmedi.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    val sortedBypassDomains = remember(uiState.bypassDomains) {
+                                        uiState.bypassDomains.sorted()
+                                    }
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        sortedBypassDomains.forEach { domain ->
+                                            InputChip(
+                                                selected = true,
+                                                onClick = { onRemoveBypassDomain(domain) },
+                                                label = {
+                                                    Text(
+                                                        text = "$domain  ✕",
+                                                        style = MaterialTheme.typography.labelMedium
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsCategory.SYSTEM -> {
+                        // Sistem & Pil Yönetimi
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Sistem & Pil Yönetimi",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onAutoStartOnBootChange(!uiState.autoStartOnBoot) }
+                                        .padding(vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "Cihaz Açılışında Otomatik Başlat",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Telefon yeniden başlatıldığında son seçili profil ile VPN bağlantısını otomatik başlatır.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = uiState.autoStartOnBoot,
+                                        onCheckedChange = onAutoStartOnBootChange
+                                    )
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Pil Optimizasyonu",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (isIgnoringBatteryOptimizations) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = EmeraldConnected.copy(alpha = 0.16f),
+                                            border = BorderStroke(1.dp, EmeraldConnected.copy(alpha = 0.45f))
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Surface(
+                                                    modifier = Modifier.size(8.dp),
+                                                    shape = CircleShape,
+                                                    color = EmeraldConnected
+                                                ) {}
+                                                Text(
+                                                    text = "Pil Optimizasyonu Muaf",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = EmeraldConnected
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (!isIgnoringBatteryOptimizations) {
+                                    Text(
+                                        text = "Arka plan pil kısıtlamaları aktifken VPN servisi uyku modunda durdurulabilir. Kesintisiz bağlantı için pil optimizasyonunu kapatın.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                            try {
+                                                context.startActivity(intent)
+                                            } catch (_: ActivityNotFoundException) {
+                                                onShowMessage("Pil optimizasyonu ayarları bu cihazda açılamadı.")
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Pil Kısıtlamasını Kaldır")
+                                    }
+                                }
+                            }
+                        }
+
+                        // Uygulama Güncellemesi
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Uygulama Güncellemesi",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Mevcut sürüm: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                FilledTonalButton(
+                                    onClick = onCheckForUpdates,
+                                    enabled = !uiState.isCheckingUpdate,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    if (uiState.isCheckingUpdate) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Kontrol ediliyor…")
+                                    } else {
+                                        Text("Güncellemeleri Kontrol Et")
+                                    }
+                                }
+                            }
+                        }
+
+                        // Profil JSON İçe / Dışa Aktarma
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Profil JSON İçe / Dışa Aktarma",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Topluluk profillerini veya özel yapılandırmalarınızı JSON formatında paylaşın ya da içeri aktarın.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = onExportProfiles,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("JSON Dışa Aktar", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Button(
+                                        onClick = { showImportDialog = true },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("JSON İçe Aktar", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+
+                                TextButton(
+                                    onClick = {
+                                        openJsonFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                    }
+                                ) {
+                                    Text("Cihazdan .json dosyası seç")
+                                }
+                            }
+                        }
+
+                        // Gizlilik ve Telemetrisiz Beyan
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                            ),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Gizlilik Beyanı — Telemetri Yok",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "GoodTunnel tamamen cihazınızda yerel olarak çalışır. Uzak VPN sunucusu yoktur, analitik veya telemetri toplamaz, tarama içeriğini ve tam URL'leri loglamaz.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
                     }
                 }
-
-                if (!isIgnoringBatteryOptimizations) {
-                    Text(
-                        text = "Arka plan pil kısıtlamaları aktifken VPN servisi uyku modunda durdurulabilir. Kesintisiz bağlantı için pil optimizasyonunu kapatın.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                            try {
-                                context.startActivity(intent)
-                            } catch (_: ActivityNotFoundException) {
-                                onShowMessage("Pil optimizasyonu ayarları bu cihazda açılamadı.")
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Pil Kısıtlamasını Kaldır")
-                    }
-                }
             }
         }
 
-        // Uygulama Güncellemesi
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Uygulama Güncellemesi",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Mevcut sürüm: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FilledTonalButton(
-                    onClick = onCheckForUpdates,
-                    enabled = !uiState.isCheckingUpdate,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (uiState.isCheckingUpdate) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Kontrol ediliyor…")
-                    } else {
-                        Text("Güncellemeleri Kontrol Et")
-                    }
-                }
-            }
-        }
-
-        // Profil JSON İçe / Dışa Aktarma
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Profil JSON İçe / Dışa Aktarma",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Topluluk profillerini veya özel yapılandırmalarınızı JSON formatında paylaşın ya da içeri aktarın.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onExportProfiles,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("JSON Dışa Aktar")
-                    }
-                    Button(
-                        onClick = { showImportDialog = true },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("JSON İçe Aktar")
-                    }
-                }
-
-                TextButton(
-                    onClick = {
-                        openJsonFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                    }
-                ) {
-                    Text("Cihazdan .json dosyası seç")
-                }
-            }
-        }
-
-        // Gizlilik ve Telemetrisiz Beyan
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
-            ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = "Gizlilik Beyanı — Telemetri Yok",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = "GoodTunnel tamamen cihazınızda yerel olarak çalışır. Uzak VPN sunucusu yoktur, analitik veya telemetri toplamaz, tarama içeriğini ve tam URL'leri loglamaz.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-        }
+        Spacer(modifier = Modifier.height(16.dp))
     }
 
     // Dışa Aktarılan JSON Önizleme Dialogu

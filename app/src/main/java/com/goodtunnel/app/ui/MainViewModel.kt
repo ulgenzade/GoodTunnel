@@ -1,6 +1,11 @@
 package com.goodtunnel.app.ui
 
 import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -96,7 +101,9 @@ data class MainUiState(
     val updateDownloadProgress: Float = 0f,
     val updateErrorMessage: String? = null,
     val pendingInstallApkPath: String? = null,
-    val snackbarMessage: String? = null
+    val snackbarMessage: String? = null,
+    val activeNetworkLabel: String = "Bilinmiyor",
+    val savedNetworkCount: Int = 0
 ) {
     val selectedProfile: DpiProfile?
         get() = profiles.firstOrNull { it.id == selectedProfileId } ?: profiles.firstOrNull()
@@ -162,14 +169,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val useProfileDns: Boolean,
         val autoStartOnBoot: Boolean,
         val bypassDomains: List<String>,
-        val dpiRoutingMode: DpiRoutingMode
-    )
-
-    private data class VpnRuntimeBundle(
-        val vpnState: VpnState,
-        val isAnotherVpnActive: Boolean,
-        val diagnosticEvents: List<DiagnosticEvent>,
-        val liveDnsEntries: List<LiveDnsEntry>
+        val dpiRoutingMode: DpiRoutingMode,
+        val networkCacheCount: Int
     )
 
     private data class ActionState(
@@ -208,6 +209,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private val actionState = MutableStateFlow(ActionState())
+    private val activeNetworkLabelFlow = MutableStateFlow("Bilinmiyor")
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val repoCoreFlow = combine(
         repository.profiles,
@@ -245,8 +249,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repoCoreFlow,
         repoPrefsFlow,
         repository.bypassDomains,
-        repository.dpiRoutingMode
-    ) { core, prefs, bypassDomains, dpiRoutingMode ->
+        repository.dpiRoutingMode,
+        repository.networkCacheCount
+    ) { core, prefs, bypassDomains, dpiRoutingMode, cacheCount ->
         RepoUiBundle(
             profiles = core.profiles,
             selectedProfileId = core.selectedProfileId,
@@ -259,7 +264,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             useProfileDns = prefs.useProfileDns,
             autoStartOnBoot = prefs.autoStartOnBoot,
             bypassDomains = bypassDomains,
-            dpiRoutingMode = dpiRoutingMode
+            dpiRoutingMode = dpiRoutingMode,
+            networkCacheCount = cacheCount
         )
     }
 
@@ -267,15 +273,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         VpnStateHolder.state,
         VpnStateHolder.isAnotherVpnActive,
         VpnStateHolder.events,
-        LiveDnsMonitor.entries
-    ) { vpnState, anotherVpn, events, liveDnsEntries ->
-        VpnRuntimeBundle(
+        LiveDnsMonitor.entries,
+        activeNetworkLabelFlow
+    ) { vpnState, anotherVpn, events, liveDnsEntries, networkLabel ->
+        VpnRuntimeBundleWithNet(
             vpnState = vpnState,
             isAnotherVpnActive = anotherVpn,
             diagnosticEvents = events,
-            liveDnsEntries = liveDnsEntries
+            liveDnsEntries = liveDnsEntries,
+            activeNetworkLabel = networkLabel
         )
     }
+
+    private data class VpnRuntimeBundleWithNet(
+        val vpnState: VpnState,
+        val isAnotherVpnActive: Boolean,
+        val diagnosticEvents: List<DiagnosticEvent>,
+        val liveDnsEntries: List<LiveDnsEntry>,
+        val activeNetworkLabel: String
+    )
 
     val uiState: StateFlow<MainUiState> = combine(
         vpnRuntimeFlow,
@@ -323,7 +339,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             updateDownloadProgress = actions.updateDownloadProgress,
             updateErrorMessage = actions.updateErrorMessage,
             pendingInstallApkPath = actions.pendingInstallApkPath,
-            snackbarMessage = actions.snackbarMessage
+            snackbarMessage = actions.snackbarMessage,
+            activeNetworkLabel = vpn.activeNetworkLabel,
+            savedNetworkCount = repo.networkCacheCount
         )
     }.stateIn(
         scope = viewModelScope,
@@ -332,9 +350,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     init {
+        registerPhysicalNetworkObserver()
         viewModelScope.launch {
             runCatching { repository.initialize() }
                 .onSuccess {
+                    syncActiveNetworkProfileIfDisconnected()
                     checkForUpdates(manual = false)
                 }
                 .onFailure { error ->
@@ -347,16 +367,92 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun registerPhysicalNetworkObserver() {
+        val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return
+        connectivityManager = cm
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                viewModelScope.launch { syncActiveNetworkProfileIfDisconnected() }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                viewModelScope.launch { syncActiveNetworkProfileIfDisconnected() }
+            }
+
+            override fun onLost(network: Network) {
+                viewModelScope.launch { syncActiveNetworkProfileIfDisconnected() }
+            }
+        }
+        networkCallback = callback
+        runCatching { cm.registerNetworkCallback(request, callback) }
+    }
+
+    private suspend fun syncActiveNetworkProfileIfDisconnected() {
+        val snapshot = repository.getCurrentPhysicalNetworkSnapshot()
+        activeNetworkLabelFlow.value = snapshot.label
+
+        val vpnState = VpnStateHolder.state.value
+        val isDisconnected = vpnState is VpnState.Disconnected || vpnState is VpnState.Error
+        if (isDisconnected && repository.autoSwitchOnNetworkChange.value) {
+            val cachedProfileId = repository.getProfileForNetwork(snapshot.keyHash)
+            if (!cachedProfileId.isNullOrBlank() &&
+                cachedProfileId != repository.selectedProfileId.value &&
+                repository.getProfileById(cachedProfileId) != null
+            ) {
+                repository.selectProfile(cachedProfileId)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        networkCallback?.let { cb ->
+            runCatching { connectivityManager?.unregisterNetworkCallback(cb) }
+        }
+        networkCallback = null
+        super.onCleared()
+    }
+
     fun selectProfile(profileId: String) {
         viewModelScope.launch {
             repository.selectProfile(profileId)
+            val snapshot = repository.getCurrentPhysicalNetworkSnapshot()
+            activeNetworkLabelFlow.value = snapshot.label
+            if (snapshot.label != "Çevrimdışı") {
+                repository.saveProfileForNetwork(snapshot.keyHash, profileId)
+            }
             val profile = repository.profiles.value.firstOrNull { it.id == profileId }
             if (profile != null) {
                 actionState.update {
-                    it.copy(snackbarMessage = "\"${profile.name}\" profili seçildi.")
+                    it.copy(snackbarMessage = "\"${profile.name}\" profili seçildi ve bu ağ için kaydedildi.")
                 }
             }
         }
+    }
+
+    fun clearProbeResults() {
+        actionState.update {
+            it.copy(
+                probeResults = emptyList(),
+                strategyEvaluations = emptyList(),
+                recommendedProfileId = null,
+                selectorSummary = null,
+                lastTestedProfileName = null,
+                isLikelyIpOrUdpBlocked = false
+            )
+        }
+    }
+
+    fun clearLeakTestResult() {
+        actionState.update { it.copy(leakTestResult = null) }
+    }
+
+    fun clearSpeedTestResult() {
+        actionState.update { it.copy(speedTestResult = SpeedTestResult()) }
     }
 
     fun setDropQuicEnabled(enabled: Boolean) {

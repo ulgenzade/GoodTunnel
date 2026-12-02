@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Dış kalkan silüeti (bildirim çubuğu & QS tile tek renkli beyaz) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,2.5L4.5,5.6V11.3C4.5,16.1 7.7,20.4 12,21.7C16.3,20.4 19.5,16.1 19.5,11.3V5.6L12,2.5Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.9" />
+    <!-- İç tünel halkası -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,8.4A3.6,3.6 0 1,0 12,15.6A3.6,3.6 0 1,0 12,8.4Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.6" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,10.6A1.4,1.4 0 1,0 12,13.4A1.4,1.4 0 1,0 12,10.6Z" />
+</vector>

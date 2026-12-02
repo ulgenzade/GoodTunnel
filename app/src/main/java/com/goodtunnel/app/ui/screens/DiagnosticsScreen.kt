@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -70,7 +71,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -91,8 +97,13 @@ import com.goodtunnel.app.selector.SmartProfileSelector
 import com.goodtunnel.app.selector.TargetProbeResult
 import com.goodtunnel.app.ui.GoodTunnelIcons
 import com.goodtunnel.app.ui.MainUiState
+import com.goodtunnel.app.ui.theme.EmeraldConnected
 import com.goodtunnel.app.ui.theme.EmeraldConnectedBright
 import com.goodtunnel.app.vpn.VpnState
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.ln
+import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -124,6 +135,9 @@ fun DiagnosticsScreen(
     onExportDiagnostics: () -> String = { "" },
     onShowMessage: (String) -> Unit = {},
     onClearLiveDns: () -> Unit = {},
+    onClearProbeResults: () -> Unit = {},
+    onClearSpeedTestResult: () -> Unit = {},
+    onClearLeakTestResult: () -> Unit = {},
     focusSection: DiagnosticsSection = DiagnosticsSection.STRATEGY,
     focusSectionTrigger: Int = 0,
     modifier: Modifier = Modifier
@@ -243,11 +257,32 @@ fun DiagnosticsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "BTK Engelli Site & Strateji Testi",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "BTK Engelli Site & Strateji Testi",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (uiState.probeResults.isNotEmpty() || uiState.strategyEvaluations.isNotEmpty()) {
+                                IconButton(
+                                    onClick = onClearProbeResults,
+                                    enabled = !uiState.isTestingProfile && !uiState.isScanningAllProfiles,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteSweep,
+                                        contentDescription = "Test sonuçlarını temizle",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
                         Text(
                             text = if (isVpnActive) {
                                 "Hızlı ping aktif tünel üzerinden çalışır. Tümünü Tara veya Tara & Otomatik Bağlan seçildiğinde VPN geçici olarak durdurulup tüm profiller taranır."
@@ -527,7 +562,8 @@ fun DiagnosticsScreen(
                 isRunning = uiState.isRunningSpeedTest,
                 isVpnConnected = isVpnConnected,
                 onStart = onStartSpeedTest,
-                onCancel = onCancelSpeedTest
+                onCancel = onCancelSpeedTest,
+                onClear = onClearSpeedTestResult
             )
         }
             }
@@ -538,7 +574,8 @@ fun DiagnosticsScreen(
             LeakTestCard(
                 leakTestResult = uiState.leakTestResult,
                 isRunning = uiState.isLeakTestRunning,
-                onRunLeakTest = onRunLeakTest
+                onRunLeakTest = onRunLeakTest,
+                onClear = onClearLeakTestResult
             )
         }
 
@@ -685,16 +722,19 @@ private fun SpeedTestCard(
     isRunning: Boolean,
     isVpnConnected: Boolean,
     onStart: () -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onClear: () -> Unit = {}
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val connectedGreen = if (isDark) EmeraldConnectedBright else EmeraldConnected
     val badgeText = if (isVpnConnected) "Tünel Üzerinden" else "Doğrudan Ağ"
     val badgeBg = if (isVpnConnected) {
-        EmeraldConnectedBright.copy(alpha = 0.16f)
+        connectedGreen.copy(alpha = 0.16f)
     } else {
         MaterialTheme.colorScheme.secondaryContainer
     }
     val badgeColor = if (isVpnConnected) {
-        EmeraldConnectedBright
+        connectedGreen
     } else {
         MaterialTheme.colorScheme.onSecondaryContainer
     }
@@ -703,6 +743,19 @@ private fun SpeedTestCard(
     val pingSubValue = "ms • J:${speedTestResult.jitterMs ?: "-"}"
     val downloadValue = speedTestResult.downloadMbps?.let { String.format(Locale.US, "%.1f", it) } ?: "--"
     val uploadValue = speedTestResult.uploadMbps?.let { String.format(Locale.US, "%.1f", it) } ?: "--"
+
+    val gaugeMbps = when (speedTestResult.phase) {
+        SpeedTestPhase.UPLOAD -> (speedTestResult.uploadMbps ?: 0.0).toFloat()
+        SpeedTestPhase.DOWNLOAD -> (speedTestResult.downloadMbps ?: 0.0).toFloat()
+        else -> (speedTestResult.downloadMbps ?: 0.0).toFloat()
+    }
+    val gaugeLabel = when (speedTestResult.phase) {
+        SpeedTestPhase.PING -> "Ping ölçülüyor"
+        SpeedTestPhase.DOWNLOAD -> "İndirme hızı"
+        SpeedTestPhase.UPLOAD -> "Yükleme hızı"
+        else -> if (speedTestResult.downloadMbps != null) "İndirme sonucu" else "Ölçüme hazır"
+    }
+    val hasResult = !isRunning && (speedTestResult.downloadMbps != null || speedTestResult.pingMs != null)
 
     val animatedProgress by animateFloatAsState(
         targetValue = speedTestResult.progress.coerceIn(0f, 1f),
@@ -739,21 +792,50 @@ private fun SpeedTestCard(
                 Text(
                     text = "Hız Testi (Speedtest)",
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
                 )
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = badgeBg
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = badgeText,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = badgeColor
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = badgeBg
+                    ) {
+                        Text(
+                            text = badgeText,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = badgeColor
+                        )
+                    }
+                    if (hasResult) {
+                        IconButton(
+                            onClick = onClear,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteSweep,
+                                contentDescription = "Hız testi sonucunu temizle",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
+
+            SpeedometerGauge(
+                mbps = gaugeMbps,
+                phaseLabel = gaugeLabel,
+                accentColor = if (speedTestResult.phase == SpeedTestPhase.UPLOAD) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    connectedGreen
+                }
+            )
 
             Row(
                 modifier = Modifier
@@ -852,6 +934,145 @@ private fun SpeedTestCard(
                     Text("Hız Testini Başlat")
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SpeedometerGauge(
+    mbps: Float,
+    phaseLabel: String,
+    accentColor: Color
+) {
+    val normalizedTarget = remember(mbps) {
+        val clamped = mbps.coerceIn(0f, 500f)
+        (ln(1f + clamped) / ln(501f)).coerceIn(0f, 1f)
+    }
+    val animatedFraction by animateFloatAsState(
+        targetValue = normalizedTarget,
+        animationSpec = spring(
+            dampingRatio = 0.75f,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "speedometer_fraction"
+    )
+    val animatedDisplayMbps by animateFloatAsState(
+        targetValue = mbps.coerceAtLeast(0f),
+        animationSpec = spring(
+            dampingRatio = 0.8f,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "speedometer_mbps"
+    )
+
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val tickColor = MaterialTheme.colorScheme.outline
+    val hubColor = MaterialTheme.colorScheme.onSurface
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(176.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(
+            modifier = Modifier
+                .size(210.dp)
+                .padding(top = 8.dp)
+        ) {
+            val strokePx = 14.dp.toPx()
+            val arcSize = Size(size.width - strokePx, size.height - strokePx)
+            val topLeft = Offset(strokePx / 2f, strokePx / 2f)
+            val startAngle = 150f
+            val sweepTotal = 240f
+
+            // Arka plan yay izi
+            drawArc(
+                color = trackColor,
+                startAngle = startAngle,
+                sweepAngle = sweepTotal,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            )
+
+            // Dolan hız yayı
+            if (animatedFraction > 0.005f) {
+                drawArc(
+                    color = accentColor,
+                    startAngle = startAngle,
+                    sweepAngle = sweepTotal * animatedFraction,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                )
+            }
+
+            // Kadran tik işaretleri
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val outerR = (arcSize.minDimension / 2f) - strokePx * 0.9f
+            val innerR = outerR - 8.dp.toPx()
+            val tickCount = 12
+            for (i in 0..tickCount) {
+                val deg = startAngle + (sweepTotal * i / tickCount.toFloat())
+                val rad = deg * (PI.toFloat() / 180f)
+                val p1 = Offset(center.x + cos(rad) * innerR, center.y + sin(rad) * innerR)
+                val p2 = Offset(center.x + cos(rad) * outerR, center.y + sin(rad) * outerR)
+                val activeTick = (i / tickCount.toFloat()) <= animatedFraction + 0.01f
+                drawLine(
+                    color = if (activeTick && animatedFraction > 0.01f) accentColor else tickColor,
+                    start = p1,
+                    end = p2,
+                    strokeWidth = if (i % 3 == 0) 2.5.dp.toPx() else 1.5.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // İbre
+            val needleDeg = startAngle + (sweepTotal * animatedFraction)
+            val needleRad = needleDeg * (PI.toFloat() / 180f)
+            val needleLen = outerR - 6.dp.toPx()
+            val needleTip = Offset(center.x + cos(needleRad) * needleLen, center.y + sin(needleRad) * needleLen)
+            drawLine(
+                color = hubColor,
+                start = center,
+                end = needleTip,
+                strokeWidth = 3.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            drawCircle(
+                color = accentColor,
+                radius = 6.dp.toPx(),
+                center = center
+            )
+        }
+
+        Column(
+            modifier = Modifier.padding(top = 74.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = if (animatedDisplayMbps >= 0.05f) {
+                    String.format(Locale.US, "%.1f", animatedDisplayMbps)
+                } else {
+                    "0.0"
+                },
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontFeatureSettings = "tnum"
+                ),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "Mbps • $phaseLabel",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
         }
     }
 }
@@ -1392,7 +1613,8 @@ private fun ProbeResultRow(probe: TargetProbeResult) {
 private fun LeakTestCard(
     leakTestResult: LeakTestResult?,
     isRunning: Boolean,
-    onRunLeakTest: () -> Unit
+    onRunLeakTest: () -> Unit,
+    onClear: () -> Unit = {}
 ) {
     val cardBorderColor by animateColorAsState(
         targetValue = when {
@@ -1431,18 +1653,36 @@ private fun LeakTestCard(
                 if (leakTestResult != null) {
                     val passed = leakTestResult.overallPassed
                     val badgeColor = if (passed) EmeraldConnectedBright else MaterialTheme.colorScheme.error
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = badgeColor.copy(alpha = 0.16f)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(
-                            text = if (passed) "Sızıntı Yok" else "Uyarı",
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = badgeColor,
-                            maxLines = 1
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = badgeColor.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = if (passed) "Sızıntı Yok" else "Uyarı",
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = badgeColor,
+                                maxLines = 1
+                            )
+                        }
+                        if (!isRunning) {
+                            IconButton(
+                                onClick = onClear,
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteSweep,
+                                    contentDescription = "Sızıntı testi sonucunu temizle",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

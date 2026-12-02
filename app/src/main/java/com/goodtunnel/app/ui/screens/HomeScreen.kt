@@ -3,7 +3,6 @@ package com.goodtunnel.app.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -12,10 +11,8 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -169,14 +166,7 @@ fun HomeScreen(
         )
 
         Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .animateContentSize(
-                    animationSpec = spring(
-                        dampingRatio = 0.82f,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                ),
+            modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, heroBorder)
@@ -251,85 +241,87 @@ fun HomeScreen(
                     )
                 }
 
-                AnimatedVisibility(
-                    visible = vpnState is VpnState.Connected,
-                    enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(220)),
-                    exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(150))
-                ) {
-                    lastConnectedSnapshot.value?.let { connected ->
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            SpeedSparkline(
-                                samples = speedHistory,
-                                lineColor = connectedGreen,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(56.dp)
-                            )
-
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                TrafficStatColumn(
-                                    label = "İndirme",
-                                    icon = Icons.Rounded.ArrowDownward,
-                                    accentColor = connectedGreen,
-                                    speedText = formatSpeed(connected.rxSpeedBps),
-                                    totalText = "Toplam: ${formatBytes(connected.rxBytes)}",
-                                    modifier = Modifier.weight(1f)
-                                )
-
-                                Surface(
+                AnimatedContent(
+                    targetState = vpnState is VpnState.Connected,
+                    transitionSpec = {
+                        fadeIn(tween(220)) togetherWith fadeOut(tween(160))
+                    },
+                    label = "hero_stage_body"
+                ) { showConnectedStage ->
+                    if (showConnectedStage) {
+                        val connected = lastConnectedSnapshot.value
+                        if (connected != null) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                SpeedSparkline(
+                                    samples = speedHistory,
+                                    lineColor = connectedGreen,
                                     modifier = Modifier
-                                        .width(1.dp)
-                                        .height(48.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant
-                                ) {}
-
-                                TrafficStatColumn(
-                                    label = "Yükleme",
-                                    icon = Icons.Rounded.ArrowUpward,
-                                    accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    speedText = formatSpeed(connected.txSpeedBps),
-                                    totalText = "Toplam: ${formatBytes(connected.txBytes)}",
-                                    modifier = Modifier.weight(1f)
+                                        .fillMaxWidth()
+                                        .height(56.dp)
                                 )
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    TrafficStatColumn(
+                                        label = "İndirme",
+                                        icon = Icons.Rounded.ArrowDownward,
+                                        accentColor = connectedGreen,
+                                        speedText = formatSpeed(connected.rxSpeedBps),
+                                        totalText = "Toplam: ${formatBytes(connected.rxBytes)}",
+                                        modifier = Modifier.weight(1f)
+                                    )
+
+                                    Surface(
+                                        modifier = Modifier
+                                            .width(1.dp)
+                                            .height(48.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant
+                                    ) {}
+
+                                    TrafficStatColumn(
+                                        label = "Yükleme",
+                                        icon = Icons.Rounded.ArrowUpward,
+                                        accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        speedText = formatSpeed(connected.txSpeedBps),
+                                        totalText = "Toplam: ${formatBytes(connected.txBytes)}",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                         }
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = vpnState is VpnState.Disconnected || vpnState is VpnState.Error,
-                    enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(220)),
-                    exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(150))
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = onConnectClick,
-                            modifier = Modifier.weight(1f)
+                    } else {
+                        val isBusy = vpnState is VpnState.Connecting
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                text = "Tüneli Başlat",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = onFindAndConnectBestProfile,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = "Tara & Bağlan",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Button(
+                                onClick = onConnectClick,
+                                enabled = !isBusy,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = if (isBusy) "Bağlanıyor…" else "Tüneli Başlat",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onFindAndConnectBestProfile,
+                                enabled = !isBusy,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = "Tara & Bağlan",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }

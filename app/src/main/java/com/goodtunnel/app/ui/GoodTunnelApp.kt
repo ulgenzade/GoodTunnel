@@ -276,7 +276,10 @@ fun GoodTunnelApp(
                             },
                             onExportDiagnostics = viewModel::exportDiagnosticsReport,
                             onShowMessage = viewModel::showMessage,
-                            onClearLiveDns = viewModel::clearLiveDnsMonitor
+                            onClearLiveDns = viewModel::clearLiveDnsMonitor,
+                            onClearProbeResults = viewModel::clearProbeResults,
+                            onClearSpeedTestResult = viewModel::clearSpeedTestResult,
+                            onClearLeakTestResult = viewModel::clearLeakTestResult
                         )
                     }
 

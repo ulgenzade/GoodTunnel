@@ -19,6 +19,11 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
+data class PhysicalNetworkSnapshot(
+    val keyHash: String,
+    val label: String
+)
+
 @Serializable
 internal data class ProfilePreferencesSnapshot(
     val selectedProfileId: String = DEFAULT_PROFILE_ID,
@@ -86,6 +91,9 @@ class ProfileRepository(context: Context) {
 
     private val _dpiRoutingMode = MutableStateFlow(DpiRoutingMode.ALL_EXCEPT_BYPASS)
     val dpiRoutingMode: StateFlow<DpiRoutingMode> = _dpiRoutingMode.asStateFlow()
+
+    private val _networkCacheCount = MutableStateFlow(0)
+    val networkCacheCount: StateFlow<Int> = _networkCacheCount.asStateFlow()
 
     private var cachedDefaultProfiles: List<DpiProfile> = emptyList()
     private var prefsSnapshot = ProfilePreferencesSnapshot()
@@ -373,6 +381,7 @@ class ProfileRepository(context: Context) {
                 val trimmedMap = trimNetworkCacheLru(updatedMap)
                 prefsSnapshot = prefsSnapshot.copy(networkProfileCache = trimmedMap)
                 savePrefsLocked(prefsSnapshot)
+                _networkCacheCount.value = trimmedMap.size
             }
         }
 
@@ -393,33 +402,73 @@ class ProfileRepository(context: Context) {
         ioMutex.withLock {
             prefsSnapshot = prefsSnapshot.copy(networkProfileCache = emptyMap())
             savePrefsLocked(prefsSnapshot)
+            _networkCacheCount.value = 0
         }
+    }
+
+    /**
+     * Fiziksel ağı (Wi-Fi / Mobil / Ethernet) stabil ağ özelliklerinden SHA-256 karma olarak üretir.
+     * Gizlilik kuralı: Düz metin SSID veya ham ağ tanımlayıcı asla saklanmaz.
+     */
+    fun getCurrentPhysicalNetworkSnapshot(): PhysicalNetworkSnapshot {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return PhysicalNetworkSnapshot(
+                keyHash = computeNetworkKey("unknown", "none"),
+                label = "Bilinmiyor"
+            )
+
+        @Suppress("DEPRECATION")
+        val allNetworks = cm.allNetworks
+        val physicalNetwork = cm.activeNetwork?.takeIf { network ->
+            val caps = cm.getNetworkCapabilities(network)
+            caps != null &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        } ?: allNetworks.firstOrNull { network ->
+            val caps = cm.getNetworkCapabilities(network)
+            caps != null &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        }
+
+        if (physicalNetwork == null) {
+            return PhysicalNetworkSnapshot(
+                keyHash = computeNetworkKey("offline", "none"),
+                label = "Çevrimdışı"
+            )
+        }
+
+        val caps = cm.getNetworkCapabilities(physicalNetwork)
+            ?: return PhysicalNetworkSnapshot(
+                keyHash = computeNetworkKey("unknown", "none"),
+                label = "Bilinmiyor"
+            )
+
+        val (transport, label) = when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi" to "Wi-Fi Ağı"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular" to "Mobil Veri"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet" to "Ethernet"
+            else -> "other" to "Diğer Ağ"
+        }
+
+        val linkProps = cm.getLinkProperties(physicalNetwork)
+        val interfaceHint = linkProps?.interfaceName ?: "default"
+        val gatewayHint = linkProps?.routes
+            ?.firstOrNull { it.isDefaultRoute && it.gateway != null }
+            ?.gateway
+            ?.hostAddress
+        val dnsHint = linkProps?.dnsServers?.firstOrNull()?.hostAddress ?: "none"
+        return PhysicalNetworkSnapshot(
+            keyHash = computeNetworkKey(transport, "$interfaceHint|${gatewayHint ?: dnsHint}"),
+            label = label
+        )
     }
 
     /**
      * Aktif ağ kimliğini yalnızca SHA-256 karma (hash) olarak üretir.
      * Gizlilik kuralı: Düz metin SSID veya ham ağ tanımlayıcı asla saklanmaz.
      */
-    fun getCurrentNetworkKeyHash(): String {
-        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return computeNetworkKey("unknown", "none")
-
-        val activeNetwork = cm.activeNetwork ?: return computeNetworkKey("offline", "none")
-        val caps = cm.getNetworkCapabilities(activeNetwork)
-            ?: return computeNetworkKey("unknown", activeNetwork.toString())
-
-        val transport = when {
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
-            else -> "other"
-        }
-
-        val linkProps = cm.getLinkProperties(activeNetwork)
-        val interfaceHint = linkProps?.interfaceName ?: "default"
-        val dnsHint = linkProps?.dnsServers?.firstOrNull()?.hostAddress ?: "none"
-        return computeNetworkKey(transport, "$interfaceHint|$dnsHint|${activeNetwork.networkHandle}")
-    }
+    fun getCurrentNetworkKeyHash(): String = getCurrentPhysicalNetworkSnapshot().keyHash
 
     companion object {
         private const val ASSET_DEFAULT_PROFILES = "profiles/default_profiles.json"
@@ -742,6 +791,7 @@ class ProfileRepository(context: Context) {
         _autoStartOnBoot.value = snapshot.autoStartOnBoot
         _bypassDomains.value = snapshot.bypassDomains
         _dpiRoutingMode.value = snapshot.dpiRoutingMode
+        _networkCacheCount.value = snapshot.networkProfileCache.size
     }
 
     private fun mergeProfiles(
