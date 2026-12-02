@@ -14,8 +14,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -61,11 +64,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -97,15 +100,9 @@ import java.util.Date
 import java.util.Locale
 
 enum class DiagnosticsSection(val label: String) {
-    STRATEGY("Strateji & BTK"),
+    STRATEGY("BTK & Strateji"),
     SPEEDTEST("Hız Testi"),
     LEAK_DNS("Sızıntı & DNS")
-}
-
-private fun diagnosticsSectionIndex(section: DiagnosticsSection): Int = when (section) {
-    DiagnosticsSection.STRATEGY -> 1
-    DiagnosticsSection.SPEEDTEST -> 3
-    DiagnosticsSection.LEAK_DNS -> 4
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -152,13 +149,12 @@ fun DiagnosticsScreen(
     val isVpnActive = uiState.vpnState is VpnState.Connected || uiState.vpnState is VpnState.Connecting
     val isVpnConnected = uiState.vpnState is VpnState.Connected
     val listState = rememberLazyListState()
-    val coroutineScope = rememberCoroutineScope()
     var activeSection by rememberSaveable { mutableStateOf(focusSection) }
 
     LaunchedEffect(focusSectionTrigger) {
         if (focusSectionTrigger > 0) {
             activeSection = focusSection
-            listState.animateScrollToItem(diagnosticsSectionIndex(focusSection))
+            listState.animateScrollToItem(0)
         }
     }
 
@@ -174,41 +170,63 @@ fun DiagnosticsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "diag_header", contentType = "header") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Tanılama ve Probe Testi",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "Gizlilik güvenli canlı olay akışı — trafik içeriği ve tam URL'ler asla loglanmaz.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Gizlilik güvenli canlı olay akışı — trafik içeriği ve tam URL'ler asla loglanmaz.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
-                    DiagnosticsSection.entries.forEach { section ->
-                        FilterChip(
-                            selected = activeSection == section,
-                            onClick = {
-                                activeSection = section
-                                coroutineScope.launch {
-                                    listState.animateScrollToItem(diagnosticsSectionIndex(section))
-                                }
-                            },
-                            label = { Text(text = section.label, maxLines = 1) }
-                        )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        DiagnosticsSection.entries.forEach { section ->
+                            val selected = activeSection == section
+                            val pillBg by animateColorAsState(
+                                targetValue = if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
+                                animationSpec = tween(180),
+                                label = "diag_seg_bg_${section.name}"
+                            )
+                            val fgColor by animateColorAsState(
+                                targetValue = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                animationSpec = tween(180),
+                                label = "diag_seg_fg_${section.name}"
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(pillBg)
+                                    .clickable { activeSection = section }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = section.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = fgColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
+
+        when (activeSection) {
+            DiagnosticsSection.STRATEGY -> {
 
         // BTK Engelli Site & Strateji Ping Testi Kontrol Kartı (Sayfa başı, index 1)
         item(key = "probe_control", contentType = "probe_control") {
@@ -499,8 +517,10 @@ fun DiagnosticsScreen(
                 }
             }
         }
+            }
 
-        // Hız Testi (Speedtest) Kartı (index 3)
+            DiagnosticsSection.SPEEDTEST -> {
+        // Hız Testi (Speedtest) Kartı
         item(key = "speed_test_card", contentType = "speed_test") {
             SpeedTestCard(
                 speedTestResult = uiState.speedTestResult,
@@ -510,8 +530,10 @@ fun DiagnosticsScreen(
                 onCancel = onCancelSpeedTest
             )
         }
+            }
 
-        // DNS & IPv6 Sızıntı Testi Kartı (index 4)
+            DiagnosticsSection.LEAK_DNS -> {
+        // DNS & IPv6 Sızıntı Testi Kartı
         item(key = "leak_test_card", contentType = "leak_test") {
             LeakTestCard(
                 leakTestResult = uiState.leakTestResult,
@@ -520,7 +542,7 @@ fun DiagnosticsScreen(
             )
         }
 
-        // Canlı Şifreli DNS (DoH) Monitörü (RAM-Only Accordion, index 5)
+        // Canlı Şifreli DNS (DoH) Monitörü (RAM-Only Accordion)
         item(key = "live_dns_monitor_card", contentType = "live_dns_monitor") {
             LiveDnsMonitorCard(
                 entries = uiState.liveDnsEntries,
@@ -605,6 +627,8 @@ fun DiagnosticsScreen(
                     event = event,
                     formattedTime = timeFormatter.format(Date(event.timestampMs))
                 )
+            }
+        }
             }
         }
     }

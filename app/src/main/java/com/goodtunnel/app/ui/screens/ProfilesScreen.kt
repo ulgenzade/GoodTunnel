@@ -2,13 +2,21 @@ package com.goodtunnel.app.ui.screens
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -45,6 +53,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,9 +67,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -70,7 +83,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.goodtunnel.app.profile.DpiProfile
 import com.goodtunnel.app.ui.MainUiState
+import com.goodtunnel.app.ui.theme.EmeraldConnected
 import com.goodtunnel.app.ui.theme.EmeraldConnectedBright
+
+private enum class ProfileFilter(val label: String) {
+    ALL("Tümü"),
+    TR("TR Hazır"),
+    CUSTOM("Özel")
+}
 
 private data class ProfileEditorState(
     val initialName: String = "",
@@ -114,6 +134,23 @@ fun ProfilesScreen(
     var editorState by remember { mutableStateOf<ProfileEditorState?>(null) }
     var pendingDeleteProfile by remember { mutableStateOf<DpiProfile?>(null) }
     var showImportUriDialog by remember { mutableStateOf(false) }
+    var activeFilter by rememberSaveable { mutableStateOf(ProfileFilter.ALL) }
+    var expandedProfileId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val connectedGreen = if (isDark) EmeraldConnectedBright else EmeraldConnected
+    val connectedBg = if (isDark) Color(0xFF122619) else Color(0xFFDCFCE7)
+
+    val recommendedProfiles = remember(uiState.profiles) {
+        uiState.profiles.filter { !it.isCustomProfile() }.take(2)
+    }
+    val filteredProfiles = remember(uiState.profiles, activeFilter) {
+        when (activeFilter) {
+            ProfileFilter.ALL -> uiState.profiles
+            ProfileFilter.TR -> uiState.profiles.filter { !it.isCustomProfile() }
+            ProfileFilter.CUSTOM -> uiState.profiles.filter { it.isCustomProfile() }
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -125,21 +162,8 @@ fun ProfilesScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item(key = "profiles_header", contentType = "header") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "DPI Profilleri",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "Operatör ve ağ türüne göre optimize edilmiş Türkiye desync profilleri. Akıllı Seçici ile gerçek hedefleri test edebilirsiniz.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
+        item(key = "profiles_actions", contentType = "header") {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -157,7 +181,7 @@ fun ProfilesScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "+ Yeni Özel Profil",
+                            text = "Özel Profil",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -180,18 +204,117 @@ fun ProfilesScreen(
                         )
                     }
                 }
+
+                if (recommendedProfiles.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "ÖNERİLEN TR BENTO",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            recommendedProfiles.forEach { rec ->
+                                val isRecSelected = rec.id == uiState.selectedProfileId
+                                Surface(
+                                    onClick = { onSelectProfile(rec.id) },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (isRecSelected) connectedBg else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        if (isRecSelected) 1.5.dp else 1.dp,
+                                        if (isRecSelected) connectedGreen else MaterialTheme.colorScheme.outlineVariant
+                                    )
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isRecSelected) "● Aktif" else (rec.tags.firstOrNull() ?: "TR"),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isRecSelected) connectedGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = rec.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Segmente Filtre Çubuğu (Tümü | TR Hazır | Özel)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        ProfileFilter.entries.forEach { filter ->
+                            val selected = activeFilter == filter
+                            val pillBg by animateColorAsState(
+                                targetValue = if (selected) MaterialTheme.colorScheme.surfaceHighCompat() else Color.Transparent,
+                                animationSpec = tween(180),
+                                label = "profile_filter_${filter.name}"
+                            )
+                            val fgColor by animateColorAsState(
+                                targetValue = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                animationSpec = tween(180),
+                                label = "profile_filter_fg_${filter.name}"
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(pillBg)
+                                    .clickable { activeFilter = filter }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = filter.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = fgColor,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        if (uiState.profiles.isEmpty()) {
+        if (filteredProfiles.isEmpty()) {
             item(key = "profiles_empty", contentType = "empty") {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Text(
-                        text = "Henüz yüklü profil bulunamadı. Ayarlar sekmesinden JSON profil listesi içe aktarabilirsiniz.",
+                        text = if (activeFilter == ProfileFilter.CUSTOM) {
+                            "Henüz özel profil eklemediniz. Üstteki 'Özel Profil' veya 'Linkten Ekle' düğmelerini kullanabilirsiniz."
+                        } else {
+                            "Henüz yüklü profil bulunamadı. Ayarlar sekmesinden JSON profil listesi içe aktarabilirsiniz."
+                        },
                         modifier = Modifier.padding(16.dp),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -200,11 +323,12 @@ fun ProfilesScreen(
             }
         } else {
             items(
-                items = uiState.profiles,
+                items = filteredProfiles,
                 key = { it.id },
                 contentType = { "profile_card" }
             ) { profile ->
                 val isSelected = profile.id == uiState.selectedProfileId
+                val isExpanded = expandedProfileId == profile.id
                 val isThisTesting = uiState.isTestingProfile && uiState.testingProfileId == profile.id
                 val showRecentResult = !uiState.isTestingProfile &&
                     uiState.lastTestedProfileName == profile.name &&
@@ -213,10 +337,14 @@ fun ProfilesScreen(
                 ProfileCard(
                     profile = profile,
                     isSelected = isSelected,
+                    isExpanded = isExpanded,
                     isTestingThis = isThisTesting,
                     isAnyTesting = uiState.isTestingProfile,
                     recentPassCount = if (showRecentResult) uiState.probeResults.count { it.reachable } else null,
                     recentTotalCount = if (showRecentResult) uiState.probeResults.size else null,
+                    onToggleExpand = {
+                        expandedProfileId = if (isExpanded) null else profile.id
+                    },
                     onSelect = { onSelectProfile(profile.id) },
                     onTest = { onTestProfile(profile) },
                     onOpenDiagnostics = onOpenDiagnostics,
@@ -328,15 +456,20 @@ fun ProfilesScreen(
     }
 }
 
+@Composable
+private fun androidx.compose.material3.ColorScheme.surfaceHighCompat(): Color = surfaceVariant
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProfileCard(
     profile: DpiProfile,
     isSelected: Boolean,
+    isExpanded: Boolean,
     isTestingThis: Boolean,
     isAnyTesting: Boolean,
     recentPassCount: Int?,
     recentTotalCount: Int?,
+    onToggleExpand: () -> Unit,
     onSelect: () -> Unit,
     onTest: () -> Unit,
     onOpenDiagnostics: () -> Unit,
@@ -346,35 +479,33 @@ private fun ProfileCard(
     onShare: () -> Unit
 ) {
     val isCustom = remember(profile.id, profile.tags) { profile.isCustomProfile() }
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val connectedGreen = if (isDark) EmeraldConnectedBright else EmeraldConnected
+    val connectedBg = if (isDark) Color(0xFF122619) else Color(0xFFDCFCE7)
 
     val borderColor by animateColorAsState(
-        targetValue = if (isSelected) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.outlineVariant
-        },
-        animationSpec = tween(280),
+        targetValue = if (isSelected) connectedGreen else MaterialTheme.colorScheme.outlineVariant,
+        animationSpec = tween(220),
         label = "profile_border_color"
     )
     val containerColor by animateColorAsState(
-        targetValue = if (isSelected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        animationSpec = tween(280),
+        targetValue = if (isSelected) connectedBg.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surface,
+        animationSpec = tween(220),
         label = "profile_container_color"
     )
 
-    Card(
-        onClick = onSelect,
+    Surface(
+        onClick = onToggleExpand,
         modifier = Modifier
             .fillMaxWidth()
-            .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = 0.82f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            ),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = containerColor
-        ),
+        color = containerColor,
         border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor)
     ) {
         Column(
@@ -384,253 +515,250 @@ private fun ProfileCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = profile.name,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        softWrap = true
+                        color = if (isSelected) connectedGreen else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = if (profile.description.isNotBlank()) profile.description else "ID: ${profile.id}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        softWrap = true
+                        maxLines = if (isExpanded) 3 else 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                if (isSelected) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Text(
-                            text = "Seçili",
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            fontWeight = FontWeight.SemiBold,
-                            softWrap = true
-                        )
-                    }
-                }
-            }
-
-            if (profile.verifiedOn.isNotEmpty()) {
-                val verifiedSummary = profile.verifiedOn.joinToString(" • ") { entry ->
-                    val ispPart = entry.isp.trim()
-                    val connPart = entry.connectionType.trim()
-                    when {
-                        ispPart.isNotEmpty() && connPart.isNotEmpty() -> "$ispPart ($connPart)"
-                        ispPart.isNotEmpty() -> ispPart
-                        connPart.isNotEmpty() -> connPart
-                        else -> entry.result.ifBlank { "Doğrulanmış" }
-                    }
-                }
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    color = EmeraldConnectedBright.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, EmeraldConnectedBright.copy(alpha = 0.35f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Verified,
-                            contentDescription = null,
-                            tint = EmeraldConnectedBright,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Doğrulandı: $verifiedSummary",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = EmeraldConnectedBright,
-                            softWrap = true
-                        )
-                    }
-                }
-            }
-
-            if (profile.tags.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    profile.tags.forEach { tag ->
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = onSelect,
-                            label = {
-                                Text(
-                                    text = tag,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    softWrap = true
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        )
-                    }
-                }
-            }
-
-            // Argüman Önizleme
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Text(
-                    text = profile.ciadpiArgs.joinToString(" ").ifBlank { "(argüman yok)" },
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.secondary,
-                    softWrap = true
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "DNS: ${profile.dns.type.uppercase()} (${profile.dns.server})",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    softWrap = true,
-                    modifier = Modifier.weight(1f)
-                )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "QUIC: ${if (profile.udp.dropQuic) "Düşür" else "İzin"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    softWrap = true
-                )
-            }
 
-            if (recentPassCount != null && recentTotalCount != null) {
-                val allOk = recentPassCount == recentTotalCount
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    onClick = onSelect,
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isSelected) connectedBg else MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, if (isSelected) connectedGreen else MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Text(
-                        text = "Son test: $recentPassCount/$recentTotalCount hedef erişilebilir",
+                        text = if (isSelected) "Seçili" else "Seç",
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (allOk) EmeraldConnectedBright else MaterialTheme.colorScheme.tertiary,
-                        softWrap = true,
-                        modifier = Modifier.weight(1f)
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isSelected) connectedGreen else MaterialTheme.colorScheme.onSurface
                     )
-                    TextButton(onClick = onOpenDiagnostics) {
-                        Text("Detaylar", softWrap = true)
-                    }
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            AnimatedVisibility(
+                visible = isExpanded,
+                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
+                exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(120))
             ) {
-                if (!isSelected) {
-                    OutlinedButton(
-                        onClick = onSelect,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Profili Seç", softWrap = true)
-                    }
-                }
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                Button(
-                    onClick = onTest,
-                    enabled = !isAnyTesting,
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                ) {
-                    if (isTestingThis) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                    if (profile.verifiedOn.isNotEmpty()) {
+                        val verifiedSummary = profile.verifiedOn.joinToString(" • ") { entry ->
+                            val ispPart = entry.isp.trim()
+                            val connPart = entry.connectionType.trim()
+                            when {
+                                ispPart.isNotEmpty() && connPart.isNotEmpty() -> "$ispPart ($connPart)"
+                                ispPart.isNotEmpty() -> ispPart
+                                connPart.isNotEmpty() -> connPart
+                                else -> entry.result.ifBlank { "Doğrulanmış" }
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            color = EmeraldConnectedBright.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, EmeraldConnectedBright.copy(alpha = 0.35f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Verified,
+                                    contentDescription = null,
+                                    tint = EmeraldConnectedBright,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Doğrulandı: $verifiedSummary",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = EmeraldConnectedBright,
+                                    softWrap = true
+                                )
+                            }
+                        }
+                    }
+
+                    if (profile.tags.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            profile.tags.forEach { tag ->
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = onSelect,
+                                    label = {
+                                        Text(
+                                            text = tag,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            softWrap = true
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Text(
+                            text = profile.ciadpiArgs.joinToString(" ").ifBlank { "(argüman yok)" },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.secondary,
+                            softWrap = true
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "DNS: ${profile.dns.type.uppercase()} (${profile.dns.server})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            softWrap = true,
+                            modifier = Modifier.weight(1f)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Test ediliyor...", softWrap = true)
-                    } else {
-                        Text("Akıllı Seçici Testi", softWrap = true)
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FlowRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onClone,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                        Text(
+                            text = "QUIC: ${if (profile.udp.dropQuic) "Düşür" else "İzin"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            softWrap = true
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Klonla", maxLines = 1)
                     }
 
-                    OutlinedButton(
-                        onClick = onShare,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Share,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Paylaş", maxLines = 1)
-                    }
-                }
-
-                if (isCustom) {
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        IconButton(onClick = onEdit) {
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = "Özel profili düzenle",
-                                tint = MaterialTheme.colorScheme.primary
+                    if (recentPassCount != null && recentTotalCount != null) {
+                        val allOk = recentPassCount == recentTotalCount
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Son test: $recentPassCount/$recentTotalCount hedef erişilebilir",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (allOk) EmeraldConnectedBright else MaterialTheme.colorScheme.tertiary,
+                                softWrap = true,
+                                modifier = Modifier.weight(1f)
                             )
+                            TextButton(onClick = onOpenDiagnostics) {
+                                Text("Detaylar", softWrap = true)
+                            }
                         }
-                        IconButton(onClick = onDelete) {
-                            Icon(
-                                imageVector = Icons.Rounded.Delete,
-                                contentDescription = "Özel profili sil",
-                                tint = MaterialTheme.colorScheme.error
+                    }
+
+                    Button(
+                        onClick = onTest,
+                        enabled = !isAnyTesting,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    ) {
+                        if (isTestingThis) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Test ediliyor...", softWrap = true)
+                        } else {
+                            Text("Akıllı Seçici Testi", softWrap = true)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FlowRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onClone,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Klonla", maxLines = 1)
+                            }
+
+                            OutlinedButton(
+                                onClick = onShare,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Paylaş", maxLines = 1)
+                            }
+                        }
+
+                        if (isCustom) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                IconButton(onClick = onEdit) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Özel profili düzenle",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                IconButton(onClick = onDelete) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = "Özel profili sil",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
                         }
                     }
                 }
