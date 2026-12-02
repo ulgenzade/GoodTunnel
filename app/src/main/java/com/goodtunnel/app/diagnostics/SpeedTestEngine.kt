@@ -12,6 +12,7 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.net.URI
 import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
@@ -31,6 +32,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 
 enum class SpeedTestPhase {
     IDLE,
@@ -41,6 +43,30 @@ enum class SpeedTestPhase {
     ERROR
 }
 
+enum class SpeedTestProvider(val id: String, val displayName: String) {
+    CLOUDFLARE("cloudflare", "Cloudflare"),
+    OOKLA("ookla", "Ookla"),
+    LIBRESPEED("librespeed", "LibreSpeed");
+
+    companion object {
+        fun fromId(id: String?): SpeedTestProvider =
+            entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) } ?: CLOUDFLARE
+    }
+}
+
+data class SpeedTestServer(
+    val id: String,
+    val provider: SpeedTestProvider,
+    val name: String,
+    val location: String,
+    val host: String,
+    val port: Int = 443,
+    val useTls: Boolean = true,
+    val pingPath: String,
+    val downloadPath: String,
+    val uploadPath: String
+)
+
 data class SpeedTestResult(
     val phase: SpeedTestPhase = SpeedTestPhase.IDLE,
     val progress: Float = 0f,
@@ -49,6 +75,7 @@ data class SpeedTestResult(
     val downloadMbps: Double? = null,
     val uploadMbps: Double? = null,
     val viaTunnel: Boolean = false,
+    val provider: SpeedTestProvider = SpeedTestProvider.CLOUDFLARE,
     val serverLabel: String = "Cloudflare Edge",
     val errorMessage: String? = null
 )
@@ -56,6 +83,11 @@ data class SpeedTestResult(
 object SpeedTestEngine {
     const val SPEEDTEST_HOST = "speed.cloudflare.com"
     const val SPEEDTEST_PORT = 443
+
+    private const val OOKLA_SERVERS_URL =
+        "https://www.speedtest.net/api/js/servers?engine=js&https_functional=true&limit=15"
+    private const val LIBRESPEED_SERVERS_URL =
+        "https://librespeed.org/backend-servers/servers.php"
 
     private const val USER_AGENT = "GoodTunnel/1.0"
     private const val PING_COUNT = 6
@@ -73,6 +105,58 @@ object SpeedTestEngine {
     private const val SOCKET_TIMEOUT_MS = 8000
     private const val DOH_TIMEOUT_MS = 2500
 
+    val CLOUDFLARE_EDGE_SERVER = SpeedTestServer(
+        id = "cf-edge",
+        provider = SpeedTestProvider.CLOUDFLARE,
+        name = "Cloudflare Edge",
+        location = "Otomatik Anycast",
+        host = SPEEDTEST_HOST,
+        port = SPEEDTEST_PORT,
+        useTls = true,
+        pingPath = "/__down?bytes=0",
+        downloadPath = "/__down?bytes=$DOWNLOAD_REQUEST_BYTES",
+        uploadPath = "/__up"
+    )
+
+    private val LIBRESPEED_FALLBACK_SERVERS = listOf(
+        SpeedTestServer(
+            id = "ls-de3",
+            provider = SpeedTestProvider.LIBRESPEED,
+            name = "LibreSpeed Falkenstein",
+            location = "Almanya",
+            host = "de3.backend.librespeed.org",
+            port = 443,
+            useTls = true,
+            pingPath = "/backend/empty.php",
+            downloadPath = "/backend/garbage.php?ckSize=25",
+            uploadPath = "/backend/empty.php"
+        ),
+        SpeedTestServer(
+            id = "ls-nl3",
+            provider = SpeedTestProvider.LIBRESPEED,
+            name = "LibreSpeed Amsterdam",
+            location = "Hollanda",
+            host = "nl3.backend.librespeed.org",
+            port = 443,
+            useTls = true,
+            pingPath = "/backend/empty.php",
+            downloadPath = "/backend/garbage.php?ckSize=25",
+            uploadPath = "/backend/empty.php"
+        ),
+        SpeedTestServer(
+            id = "ls-fi1",
+            provider = SpeedTestProvider.LIBRESPEED,
+            name = "LibreSpeed Helsinki",
+            location = "Finlandiya",
+            host = "fi1.backend.librespeed.org",
+            port = 443,
+            useTls = true,
+            pingPath = "/backend/empty.php",
+            downloadPath = "/backend/garbage.php?ckSize=25",
+            uploadPath = "/backend/empty.php"
+        )
+    )
+
     fun calculateMbps(bytes: Long, elapsedNanos: Long): Double {
         if (elapsedNanos <= 0L || bytes <= 0L) return 0.0
         return (bytes * 8.0) / (elapsedNanos / 1_000_000_000.0) / 1_000_000.0
@@ -87,15 +171,219 @@ object SpeedTestEngine {
         return diffSum / (samples.size - 1)
     }
 
+    suspend fun fetchServers(
+        provider: SpeedTestProvider,
+        socksProxyPort: Int? = null
+    ): List<SpeedTestServer> = withContext(Dispatchers.IO) {
+        when (provider) {
+            SpeedTestProvider.CLOUDFLARE -> listOf(CLOUDFLARE_EDGE_SERVER)
+            SpeedTestProvider.OOKLA -> runCatching {
+                val jsonText = fetchHttpsJsonText(OOKLA_SERVERS_URL, socksProxyPort)
+                parseOoklaServersJson(jsonText)
+            }.getOrDefault(emptyList())
+            SpeedTestProvider.LIBRESPEED -> runCatching {
+                val jsonText = fetchHttpsJsonText(LIBRESPEED_SERVERS_URL, socksProxyPort)
+                parseLibreSpeedServersJson(jsonText).ifEmpty { LIBRESPEED_FALLBACK_SERVERS }
+            }.getOrDefault(LIBRESPEED_FALLBACK_SERVERS)
+        }
+    }
+
+    private suspend fun fetchHttpsJsonText(urlStr: String, socksProxyPort: Int?): String {
+        val uri = URI(urlStr)
+        val host = uri.host ?: throw IOException("Geçersiz sunucu adresi")
+        val port = if (uri.port > 0) uri.port else 443
+        val path = buildString {
+            append(uri.rawPath?.takeIf { it.isNotBlank() } ?: "/")
+            uri.rawQuery?.let { append('?').append(it) }
+        }
+        val resolvedIp = resolveIpv4Address(host)
+        val socket = openTlsSocket(host, port, resolvedIp, socksProxyPort, SOCKET_TIMEOUT_MS)
+        try {
+            val request = buildString {
+                append("GET ").append(path).append(" HTTP/1.1\r\n")
+                append("Host: ").append(host).append("\r\n")
+                append("User-Agent: ").append(USER_AGENT).append("\r\n")
+                append("Accept: application/json\r\n")
+                append("Connection: close\r\n\r\n")
+            }.toByteArray(Charsets.US_ASCII)
+            val out = socket.getOutputStream()
+            out.write(request)
+            out.flush()
+
+            val input = BufferedInputStream(socket.getInputStream(), 16 * 1024)
+            val statusLine = readLineCrlf(input) ?: throw EOFException("Yanıt alınamadı")
+            validateHttpStatus(statusLine)
+
+            var contentLength = -1L
+            var isChunked = false
+            while (true) {
+                val line = readLineCrlf(input) ?: break
+                if (line.isEmpty()) break
+                val idx = line.indexOf(':')
+                if (idx > 0) {
+                    val key = line.substring(0, idx).trim()
+                    val value = line.substring(idx + 1).trim()
+                    if (key.equals("Content-Length", ignoreCase = true)) {
+                        contentLength = value.toLongOrNull() ?: -1L
+                    } else if (key.equals("Transfer-Encoding", ignoreCase = true) &&
+                        value.contains("chunked", ignoreCase = true)
+                    ) {
+                        isChunked = true
+                    }
+                }
+            }
+
+            val bytes = if (isChunked) {
+                readChunkedBodyBytes(input, 512 * 1024)
+            } else if (contentLength >= 0L) {
+                readFixedBytes(input, contentLength.coerceAtMost(512 * 1024L).toInt())
+            } else {
+                readUntilEofBytes(input, 512 * 1024)
+            }
+            return bytes.toString(Charsets.UTF_8)
+        } finally {
+            runCatching { socket.close() }
+        }
+    }
+
+    private fun readChunkedBodyBytes(input: InputStream, maxBytes: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(4096)
+        while (out.size() < maxBytes) {
+            val sizeLine = readLineCrlf(input) ?: break
+            val chunkSize = sizeLine.substringBefore(';').trim().toIntOrNull(16) ?: break
+            if (chunkSize == 0) break
+            var remaining = chunkSize
+            while (remaining > 0) {
+                val read = input.read(buf, 0, minOf(remaining, buf.size))
+                if (read <= 0) break
+                val allow = minOf(read, maxBytes - out.size())
+                if (allow > 0) out.write(buf, 0, allow)
+                remaining -= read
+            }
+            readLineCrlf(input)
+        }
+        return out.toByteArray()
+    }
+
+    private fun readFixedBytes(input: InputStream, len: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream(len)
+        val buf = ByteArray(4096)
+        var remaining = len
+        while (remaining > 0) {
+            val read = input.read(buf, 0, minOf(remaining, buf.size))
+            if (read <= 0) break
+            out.write(buf, 0, read)
+            remaining -= read
+        }
+        return out.toByteArray()
+    }
+
+    private fun readUntilEofBytes(input: InputStream, maxBytes: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(4096)
+        while (out.size() < maxBytes) {
+            val read = input.read(buf, 0, minOf(buf.size, maxBytes - out.size()))
+            if (read <= 0) break
+            out.write(buf, 0, read)
+        }
+        return out.toByteArray()
+    }
+
+    private fun parseOoklaServersJson(jsonText: String): List<SpeedTestServer> {
+        val arr = JSONArray(jsonText)
+        val servers = ArrayList<SpeedTestServer>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val urlStr = obj.optString("url").trim()
+            if (urlStr.isEmpty()) continue
+            val uri = runCatching { URI(urlStr) }.getOrNull() ?: continue
+            val host = uri.host ?: continue
+            val isHttps = uri.scheme.equals("https", ignoreCase = true)
+            if (!isHttps) continue
+            val port = if (uri.port > 0) uri.port else 443
+            val uploadPath = uri.rawPath?.takeIf { it.isNotBlank() } ?: "/speedtest/upload.php"
+            val baseDir = uploadPath.substringBeforeLast('/', "")
+            val id = obj.optString("id").ifBlank { "$host:$port" }
+            val sponsor = obj.optString("sponsor").trim()
+            val city = obj.optString("name").trim()
+            val country = obj.optString("country").trim()
+            val displayName = sponsor.ifBlank { city.ifBlank { host } }
+            val location = listOf(city, country).filter { it.isNotBlank() }.distinct().joinToString(", ")
+            servers.add(
+                SpeedTestServer(
+                    id = "ookla-$id",
+                    provider = SpeedTestProvider.OOKLA,
+                    name = displayName,
+                    location = location.ifBlank { host },
+                    host = host,
+                    port = port,
+                    useTls = true,
+                    pingPath = "$baseDir/hello",
+                    downloadPath = "$baseDir/download?size=25000000",
+                    uploadPath = uploadPath
+                )
+            )
+        }
+        return servers
+    }
+
+    private fun parseLibreSpeedServersJson(jsonText: String): List<SpeedTestServer> {
+        val arr = JSONArray(jsonText)
+        val servers = ArrayList<SpeedTestServer>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val serverUrl = obj.optString("server").trim()
+            if (serverUrl.isEmpty()) continue
+            val normalizedUrl = if (serverUrl.startsWith("//")) "https:$serverUrl" else serverUrl
+            val uri = runCatching { URI(normalizedUrl) }.getOrNull() ?: continue
+            if (!uri.scheme.equals("https", ignoreCase = true)) continue
+            val host = uri.host ?: continue
+            val port = if (uri.port > 0) uri.port else 443
+            val basePath = (uri.rawPath ?: "").trimEnd('/')
+            val pingRel = obj.optString("pingURL", "backend/empty.php").trimStart('/')
+            val dlRel = obj.optString("dlURL", "backend/garbage.php").trimStart('/')
+            val ulRel = obj.optString("ulURL", "backend/empty.php").trimStart('/')
+            val dlWithSize = if (dlRel.contains('?')) dlRel else "$dlRel?ckSize=25"
+            val name = obj.optString("name").trim().ifBlank { host }
+            servers.add(
+                SpeedTestServer(
+                    id = "ls-${obj.optString("id").ifBlank { host }}",
+                    provider = SpeedTestProvider.LIBRESPEED,
+                    name = name.substringBefore('(').trim().ifBlank { name },
+                    location = name.substringAfter('(', "").substringBefore(')').trim().ifBlank { host },
+                    host = host,
+                    port = port,
+                    useTls = true,
+                    pingPath = "$basePath/$pingRel",
+                    downloadPath = "$basePath/$dlWithSize",
+                    uploadPath = "$basePath/$ulRel"
+                )
+            )
+            if (servers.size >= 15) break
+        }
+        return servers
+    }
+
     suspend fun runSpeedTest(
         socksProxyPort: Int? = null,
+        provider: SpeedTestProvider = SpeedTestProvider.CLOUDFLARE,
+        selectedServer: SpeedTestServer? = null,
         onUpdate: (SpeedTestResult) -> Unit = {}
     ): SpeedTestResult = withContext(Dispatchers.IO) {
         val viaTunnel = socksProxyPort != null
+        val initialServerLabel = selectedServer?.let { "${it.name} (${it.location})" }
+            ?: when (provider) {
+                SpeedTestProvider.CLOUDFLARE -> "Cloudflare Edge"
+                SpeedTestProvider.OOKLA -> "Ookla (En yakın sunucu)"
+                SpeedTestProvider.LIBRESPEED -> "LibreSpeed (En yakın sunucu)"
+            }
         var latestResult = SpeedTestResult(
             phase = SpeedTestPhase.PING,
-            progress = 0.05f,
-            viaTunnel = viaTunnel
+            progress = 0.03f,
+            viaTunnel = viaTunnel,
+            provider = provider,
+            serverLabel = initialServerLabel
         )
         val activeSockets = ConcurrentLinkedQueue<Socket>()
         val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
@@ -108,10 +396,19 @@ object SpeedTestEngine {
             onUpdate(latestResult)
             currentCoroutineContext().ensureActive()
 
-            val resolvedIp = resolveIpv4Address()
+            val server = selectedServer ?: run {
+                val list = fetchServers(provider, socksProxyPort)
+                list.firstOrNull() ?: throw IOException("${provider.displayName} sunucu listesi alınamadı")
+            }
+            val resolvedLabel = "${server.name} (${server.location})"
+            latestResult = latestResult.copy(serverLabel = resolvedLabel, progress = 0.05f)
+            onUpdate(latestResult)
+
+            val resolvedIp = resolveIpv4Address(server.host)
 
             // Aşama 1: PING & JITTER (progress 0.05 -> 0.20)
             val (pingMs, jitterMs) = measurePingAndJitter(
+                server = server,
                 resolvedIp = resolvedIp,
                 socksProxyPort = socksProxyPort,
                 activeSockets = activeSockets,
@@ -142,6 +439,7 @@ object SpeedTestEngine {
             onUpdate(latestResult)
 
             val downloadMbps = measureDownload(
+                server = server,
                 resolvedIp = resolvedIp,
                 socksProxyPort = socksProxyPort,
                 activeSockets = activeSockets,
@@ -170,6 +468,7 @@ object SpeedTestEngine {
             onUpdate(latestResult)
 
             val uploadMbps = measureUpload(
+                server = server,
                 resolvedIp = resolvedIp,
                 socksProxyPort = socksProxyPort,
                 activeSockets = activeSockets,
@@ -212,9 +511,9 @@ object SpeedTestEngine {
         }
     }
 
-    private suspend fun resolveIpv4Address(): String? {
+    private suspend fun resolveIpv4Address(host: String): String? {
         val dohResolved = DohResolver.resolveHost(
-            hostname = SPEEDTEST_HOST,
+            hostname = host,
             preset = DohPreset.CLOUDFLARE,
             recordType = 1,
             timeoutMs = DOH_TIMEOUT_MS
@@ -223,13 +522,18 @@ object SpeedTestEngine {
         if (dohResolved != null) return dohResolved
 
         return runCatching {
-            InetAddress.getAllByName(SPEEDTEST_HOST)
+            InetAddress.getAllByName(host)
                 .firstOrNull { it is Inet4Address }
                 ?.hostAddress
         }.getOrNull()
     }
 
+    private fun formatHostHeader(host: String, port: Int): String =
+        if (port == 443) host else "$host:$port"
+
     private fun openTlsSocket(
+        host: String,
+        port: Int,
         resolvedIp: String?,
         socksProxyPort: Int?,
         timeoutMs: Int,
@@ -243,15 +547,15 @@ object SpeedTestEngine {
         onSocketCreated(raw)
         val endpoint = if (socksProxyPort != null) {
             if (resolvedIp != null) {
-                InetSocketAddress(resolvedIp, SPEEDTEST_PORT)
+                InetSocketAddress(resolvedIp, port)
             } else {
-                InetSocketAddress.createUnresolved(SPEEDTEST_HOST, SPEEDTEST_PORT)
+                InetSocketAddress.createUnresolved(host, port)
             }
         } else {
             if (resolvedIp != null) {
-                InetSocketAddress(resolvedIp, SPEEDTEST_PORT)
+                InetSocketAddress(resolvedIp, port)
             } else {
-                InetSocketAddress(SPEEDTEST_HOST, SPEEDTEST_PORT)
+                InetSocketAddress(host, port)
             }
         }
 
@@ -263,8 +567,8 @@ object SpeedTestEngine {
             raw.connect(endpoint, timeoutMs)
             sslSocket = ((SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(
                 raw,
-                SPEEDTEST_HOST,
-                SPEEDTEST_PORT,
+                host,
+                port,
                 true
             ) as SSLSocket).apply {
                 soTimeout = timeoutMs
@@ -285,6 +589,8 @@ object SpeedTestEngine {
     }
 
     private fun openRegisteredTlsSocket(
+        host: String,
+        port: Int,
         resolvedIp: String?,
         socksProxyPort: Int?,
         timeoutMs: Int,
@@ -294,7 +600,7 @@ object SpeedTestEngine {
         var rawSocket: Socket? = null
         var sslSocketRef: SSLSocket? = null
         return try {
-            val ssl = openTlsSocket(resolvedIp, socksProxyPort, timeoutMs) { created ->
+            val ssl = openTlsSocket(host, port, resolvedIp, socksProxyPort, timeoutMs) { created ->
                 if (rawSocket == null) {
                     rawSocket = created
                 } else if (created is SSLSocket) {
@@ -312,14 +618,15 @@ object SpeedTestEngine {
     }
 
     private suspend fun measurePingAndJitter(
+        server: SpeedTestServer,
         resolvedIp: String?,
         socksProxyPort: Int?,
         activeSockets: ConcurrentLinkedQueue<Socket>,
         onProgress: (pingMs: Long, jitterMs: Long, progress: Float) -> Unit
     ): Pair<Long, Long> {
         val pingRequest = buildString {
-            append("GET /__down?bytes=0 HTTP/1.1\r\n")
-            append("Host: ").append(SPEEDTEST_HOST).append("\r\n")
+            append("GET ").append(server.pingPath).append(" HTTP/1.1\r\n")
+            append("Host: ").append(formatHostHeader(server.host, server.port)).append("\r\n")
             append("User-Agent: ").append(USER_AGENT).append("\r\n")
             append("Connection: keep-alive\r\n\r\n")
         }.toByteArray(Charsets.US_ASCII)
@@ -328,6 +635,8 @@ object SpeedTestEngine {
         val unregisterPingSocket: (Socket) -> Unit = { sock -> activeSockets.remove(sock) }
 
         var socket: SSLSocket = openRegisteredTlsSocket(
+            server.host,
+            server.port,
             resolvedIp,
             socksProxyPort,
             SOCKET_TIMEOUT_MS,
@@ -342,6 +651,8 @@ object SpeedTestEngine {
             activeSockets.remove(socket)
             runCatching { socket.close() }
             socket = openRegisteredTlsSocket(
+                server.host,
+                server.port,
                 resolvedIp,
                 socksProxyPort,
                 SOCKET_TIMEOUT_MS,
@@ -436,14 +747,15 @@ object SpeedTestEngine {
     }
 
     private suspend fun measureDownload(
+        server: SpeedTestServer,
         resolvedIp: String?,
         socksProxyPort: Int?,
         activeSockets: ConcurrentLinkedQueue<Socket>,
         onProgress: (mbps: Double, fraction: Float) -> Unit
     ): Double {
         val requestBytes = buildString {
-            append("GET /__down?bytes=").append(DOWNLOAD_REQUEST_BYTES).append(" HTTP/1.1\r\n")
-            append("Host: ").append(SPEEDTEST_HOST).append("\r\n")
+            append("GET ").append(server.downloadPath).append(" HTTP/1.1\r\n")
+            append("Host: ").append(formatHostHeader(server.host, server.port)).append("\r\n")
             append("User-Agent: ").append(USER_AGENT).append("\r\n")
             append("Connection: close\r\n\r\n")
         }.toByteArray(Charsets.US_ASCII)
@@ -458,6 +770,8 @@ object SpeedTestEngine {
             val buffer = ByteArray(IO_BUFFER_BYTES)
             while (!stopFlag.get() && currentCoroutineContext().isActive) {
                 val socket = openRegisteredTlsSocket(
+                    server.host,
+                    server.port,
                     resolvedIp,
                     socksProxyPort,
                     SOCKET_TIMEOUT_MS,
@@ -495,14 +809,15 @@ object SpeedTestEngine {
     }
 
     private suspend fun measureUpload(
+        server: SpeedTestServer,
         resolvedIp: String?,
         socksProxyPort: Int?,
         activeSockets: ConcurrentLinkedQueue<Socket>,
         onProgress: (mbps: Double, fraction: Float) -> Unit
     ): Double {
         val headerBytes = buildString {
-            append("POST /__up HTTP/1.1\r\n")
-            append("Host: ").append(SPEEDTEST_HOST).append("\r\n")
+            append("POST ").append(server.uploadPath).append(" HTTP/1.1\r\n")
+            append("Host: ").append(formatHostHeader(server.host, server.port)).append("\r\n")
             append("User-Agent: ").append(USER_AGENT).append("\r\n")
             append("Content-Type: application/octet-stream\r\n")
             append("Content-Length: ").append(UPLOAD_REQUEST_BYTES).append("\r\n")
@@ -519,6 +834,8 @@ object SpeedTestEngine {
             val payloadChunk = ByteArray(IO_BUFFER_BYTES) { 0x5A }
             while (!stopFlag.get() && currentCoroutineContext().isActive) {
                 val socket = openRegisteredTlsSocket(
+                    server.host,
+                    server.port,
                     resolvedIp,
                     socksProxyPort,
                     SOCKET_TIMEOUT_MS,

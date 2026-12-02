@@ -42,6 +42,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -52,6 +54,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -90,6 +93,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.goodtunnel.app.BuildConfig
 import com.goodtunnel.app.dns.DohPreset
 import com.goodtunnel.app.profile.DpiRoutingMode
+import com.goodtunnel.app.profile.SavedNetworkEntry
 import com.goodtunnel.app.profile.SplitTunnelMode
 import com.goodtunnel.app.ui.AppCategory
 import com.goodtunnel.app.ui.InstalledAppInfo
@@ -127,6 +131,9 @@ fun SettingsScreen(
     onApplyBankingGovPreset: () -> Unit = {},
     onApplyGamesShoppingPreset: () -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
+    onUpdateSavedNetworkProfile: (keyHash: String, profileId: String) -> Unit = { _, _ -> },
+    onRenameSavedNetwork: (keyHash: String, newLabel: String) -> Unit = { _, _ -> },
+    onRemoveSavedNetwork: (keyHash: String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -138,6 +145,10 @@ fun SettingsScreen(
     var showImportDialog by rememberSaveable { mutableStateOf(false) }
     var importJsonInput by rememberSaveable { mutableStateOf("") }
     var showAppsPickerDialog by rememberSaveable { mutableStateOf(false) }
+    var showSavedNetworksDialog by rememberSaveable { mutableStateOf(false) }
+    var renamingNetwork by remember { mutableStateOf<SavedNetworkEntry?>(null) }
+    var renameNetworkInput by remember { mutableStateOf("") }
+    var editingProfileForNetwork by remember { mutableStateOf<SavedNetworkEntry?>(null) }
     var isIgnoringBatteryOptimizations by remember {
         mutableStateOf(isBatteryOptimizationIgnored(context))
     }
@@ -539,6 +550,7 @@ fun SettingsScreen(
                                 )
 
                                 Surface(
+                                    onClick = { showSavedNetworksDialog = true },
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -562,8 +574,9 @@ fun SettingsScreen(
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = "Kayıtlı ağ: ${uiState.savedNetworkCount}",
+                                            text = "Kayıtlı: ${uiState.savedNetworkCount} · Yönet ›",
                                             style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
                                             color = connectedGreen,
                                             maxLines = 1
                                         )
@@ -1060,13 +1073,13 @@ fun SettingsScreen(
                                         onClick = onExportProfiles,
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Text("JSON Dışa Aktar", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("Dışa Aktar", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     Button(
                                         onClick = { showImportDialog = true },
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Text("JSON İçe Aktar", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("İçe Aktar", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
 
@@ -1112,6 +1125,198 @@ fun SettingsScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+    }
+
+    if (showSavedNetworksDialog) {
+        AlertDialog(
+            onDismissRequest = { showSavedNetworksDialog = false },
+            title = {
+                Text(text = "Kayıtlı Ağlar (${uiState.savedNetworks.size})")
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (uiState.savedNetworks.isEmpty()) {
+                        Text(
+                            text = "Henüz kayıtlı ağ yok. Bir Wi-Fi veya mobil ağda profil seçtiğinizde ya da bağlandığınızda ağ buraya eklenir.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        uiState.savedNetworks.forEach { entry ->
+                            val assignedProfileName = uiState.profiles
+                                .firstOrNull { it.id == entry.profileId }
+                                ?.name ?: entry.profileId
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = entry.label,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "DPI: $assignedProfileName",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = connectedGreen,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Row {
+                                            IconButton(
+                                                onClick = {
+                                                    renamingNetwork = entry
+                                                    renameNetworkInput = entry.label
+                                                },
+                                                modifier = Modifier.size(34.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Edit,
+                                                    contentDescription = "Ağ adını düzenle",
+                                                    modifier = Modifier.size(18.dp),
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { onRemoveSavedNetwork(entry.keyHash) },
+                                                modifier = Modifier.size(34.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Delete,
+                                                    contentDescription = "Kayıtlı ağı sil",
+                                                    modifier = Modifier.size(18.dp),
+                                                    tint = MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = { editingProfileForNetwork = entry },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text("Profili Değiştir", maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSavedNetworksDialog = false }) {
+                    Text("Kapat")
+                }
+            }
+        )
+    }
+
+    val targetRename = renamingNetwork
+    if (targetRename != null) {
+        AlertDialog(
+            onDismissRequest = { renamingNetwork = null },
+            title = { Text("Ağ Adını Düzenle") },
+            text = {
+                OutlinedTextField(
+                    value = renameNetworkInput,
+                    onValueChange = { renameNetworkInput = it },
+                    singleLine = true,
+                    label = { Text("Ağ adı (ör. Ev Wi-Fi)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRenameSavedNetwork(targetRename.keyHash, renameNetworkInput)
+                        renamingNetwork = null
+                    },
+                    enabled = renameNetworkInput.trim().isNotEmpty()
+                ) {
+                    Text("Kaydet")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingNetwork = null }) {
+                    Text("İptal")
+                }
+            }
+        )
+    }
+
+    val targetProfileEdit = editingProfileForNetwork
+    if (targetProfileEdit != null) {
+        AlertDialog(
+            onDismissRequest = { editingProfileForNetwork = null },
+            title = { Text("${targetProfileEdit.label} için DPI Seç") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    uiState.profiles.forEach { profile ->
+                        val selected = profile.id == targetProfileEdit.profileId
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    onUpdateSavedNetworkProfile(targetProfileEdit.keyHash, profile.id)
+                                    editingProfileForNetwork = null
+                                }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                onClick = {
+                                    onUpdateSavedNetworkProfile(targetProfileEdit.keyHash, profile.id)
+                                    editingProfileForNetwork = null
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = profile.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { editingProfileForNetwork = null }) {
+                    Text("İptal")
+                }
+            }
+        )
     }
 
     // Dışa Aktarılan JSON Önizleme Dialogu

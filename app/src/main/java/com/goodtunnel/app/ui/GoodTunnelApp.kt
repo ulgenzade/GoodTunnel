@@ -279,7 +279,12 @@ fun GoodTunnelApp(
                             onClearLiveDns = viewModel::clearLiveDnsMonitor,
                             onClearProbeResults = viewModel::clearProbeResults,
                             onClearSpeedTestResult = viewModel::clearSpeedTestResult,
-                            onClearLeakTestResult = viewModel::clearLeakTestResult
+                            onClearLeakTestResult = viewModel::clearLeakTestResult,
+                            onSelectSpeedTestProvider = viewModel::selectSpeedTestProvider,
+                            onSetDefaultSpeedTestProvider = viewModel::setDefaultSpeedTestProvider,
+                            onSelectSpeedTestServer = viewModel::selectSpeedTestServer,
+                            onRefreshSpeedTestServers = { viewModel.loadSpeedTestServers() },
+                            onAddBypassDomain = viewModel::addBypassDomain
                         )
                     }
 
@@ -305,7 +310,10 @@ fun GoodTunnelApp(
                             onDpiRoutingModeChange = viewModel::setDpiRoutingMode,
                             onApplyBankingGovPreset = viewModel::applyBankingGovBypassPreset,
                             onApplyGamesShoppingPreset = viewModel::applyGamesShoppingBypassPreset,
-                            onCheckForUpdates = { viewModel.checkForUpdates(manual = true) }
+                            onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
+                            onUpdateSavedNetworkProfile = viewModel::updateSavedNetworkProfile,
+                            onRenameSavedNetwork = viewModel::renameSavedNetwork,
+                            onRemoveSavedNetwork = viewModel::removeSavedNetwork
                         )
                     }
                 }

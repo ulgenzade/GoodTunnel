@@ -24,6 +24,12 @@ data class PhysicalNetworkSnapshot(
     val label: String
 )
 
+data class SavedNetworkEntry(
+    val keyHash: String,
+    val label: String,
+    val profileId: String
+)
+
 @Serializable
 internal data class ProfilePreferencesSnapshot(
     val selectedProfileId: String = DEFAULT_PROFILE_ID,
@@ -31,13 +37,15 @@ internal data class ProfilePreferencesSnapshot(
     val dropQuicOverride: Boolean? = null,
     val excludedPackages: List<String> = emptyList(),
     val networkProfileCache: Map<String, String> = emptyMap(),
+    val networkProfileLabels: Map<String, String> = emptyMap(),
     val customTestDomains: List<String> = emptyList(),
     val splitTunnelMode: SplitTunnelMode = SplitTunnelMode.EXCLUDE,
     val autoSwitchOnNetworkChange: Boolean = true,
     val useProfileDns: Boolean = false,
     val autoStartOnBoot: Boolean = false,
     val bypassDomains: List<String> = emptyList(),
-    val dpiRoutingMode: DpiRoutingMode = DpiRoutingMode.ALL_EXCEPT_BYPASS
+    val dpiRoutingMode: DpiRoutingMode = DpiRoutingMode.ALL_EXCEPT_BYPASS,
+    val defaultSpeedTestProviderId: String = "cloudflare"
 ) {
     companion object {
         const val DEFAULT_PROFILE_ID = "tr-genel-1"
@@ -94,6 +102,12 @@ class ProfileRepository(context: Context) {
 
     private val _networkCacheCount = MutableStateFlow(0)
     val networkCacheCount: StateFlow<Int> = _networkCacheCount.asStateFlow()
+
+    private val _savedNetworks = MutableStateFlow<List<SavedNetworkEntry>>(emptyList())
+    val savedNetworks: StateFlow<List<SavedNetworkEntry>> = _savedNetworks.asStateFlow()
+
+    private val _defaultSpeedTestProviderId = MutableStateFlow("cloudflare")
+    val defaultSpeedTestProviderId: StateFlow<String> = _defaultSpeedTestProviderId.asStateFlow()
 
     private var cachedDefaultProfiles: List<DpiProfile> = emptyList()
     private var prefsSnapshot = ProfilePreferencesSnapshot()
@@ -370,20 +384,92 @@ class ProfileRepository(context: Context) {
         sanitizedList
     }
 
-    suspend fun saveProfileForNetwork(networkKeyHash: String, profileId: String) =
-        withContext(Dispatchers.IO) {
-            ioMutex.withLock {
-                ensurePrefsLoadedLocked()
-                val updatedMap = LinkedHashMap(prefsSnapshot.networkProfileCache).apply {
-                    remove(networkKeyHash)
-                    put(networkKeyHash, profileId)
-                }
-                val trimmedMap = trimNetworkCacheLru(updatedMap)
-                prefsSnapshot = prefsSnapshot.copy(networkProfileCache = trimmedMap)
-                savePrefsLocked(prefsSnapshot)
-                _networkCacheCount.value = trimmedMap.size
+    suspend fun saveProfileForNetwork(
+        networkKeyHash: String,
+        profileId: String,
+        label: String? = null
+    ) = withContext(Dispatchers.IO) {
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            val updatedMap = LinkedHashMap(prefsSnapshot.networkProfileCache).apply {
+                remove(networkKeyHash)
+                put(networkKeyHash, profileId)
             }
+            val trimmedMap = trimNetworkCacheLru(updatedMap)
+            val resolvedLabel = label?.trim()?.takeIf { it.isNotEmpty() }
+                ?: prefsSnapshot.networkProfileLabels[networkKeyHash]
+                ?: getCurrentPhysicalNetworkSnapshot()
+                    .takeIf { it.keyHash == networkKeyHash }
+                    ?.label
+                ?: "Kayıtlı Ağ"
+            val updatedLabels = LinkedHashMap(prefsSnapshot.networkProfileLabels).apply {
+                put(networkKeyHash, resolvedLabel.take(32))
+                keys.retainAll(trimmedMap.keys)
+            }
+            prefsSnapshot = prefsSnapshot.copy(
+                networkProfileCache = trimmedMap,
+                networkProfileLabels = updatedLabels
+            )
+            savePrefsLocked(prefsSnapshot)
+            syncNetworkStateFlowsLocked(prefsSnapshot)
         }
+    }
+
+    suspend fun updateNetworkProfile(networkKeyHash: String, profileId: String) = withContext(Dispatchers.IO) {
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            if (!prefsSnapshot.networkProfileCache.containsKey(networkKeyHash)) return@withLock
+            val updatedMap = LinkedHashMap(prefsSnapshot.networkProfileCache).apply {
+                put(networkKeyHash, profileId)
+            }
+            prefsSnapshot = prefsSnapshot.copy(networkProfileCache = updatedMap)
+            savePrefsLocked(prefsSnapshot)
+            syncNetworkStateFlowsLocked(prefsSnapshot)
+        }
+    }
+
+    suspend fun renameSavedNetwork(networkKeyHash: String, newLabel: String) = withContext(Dispatchers.IO) {
+        val cleaned = newLabel.trim().take(32)
+        if (cleaned.isEmpty()) return@withContext
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            if (!prefsSnapshot.networkProfileCache.containsKey(networkKeyHash)) return@withLock
+            val updatedLabels = LinkedHashMap(prefsSnapshot.networkProfileLabels).apply {
+                put(networkKeyHash, cleaned)
+            }
+            prefsSnapshot = prefsSnapshot.copy(networkProfileLabels = updatedLabels)
+            savePrefsLocked(prefsSnapshot)
+            syncNetworkStateFlowsLocked(prefsSnapshot)
+        }
+    }
+
+    suspend fun removeSavedNetwork(networkKeyHash: String) = withContext(Dispatchers.IO) {
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            val updatedMap = LinkedHashMap(prefsSnapshot.networkProfileCache).apply {
+                remove(networkKeyHash)
+            }
+            val updatedLabels = LinkedHashMap(prefsSnapshot.networkProfileLabels).apply {
+                remove(networkKeyHash)
+            }
+            prefsSnapshot = prefsSnapshot.copy(
+                networkProfileCache = updatedMap,
+                networkProfileLabels = updatedLabels
+            )
+            savePrefsLocked(prefsSnapshot)
+            syncNetworkStateFlowsLocked(prefsSnapshot)
+        }
+    }
+
+    suspend fun setDefaultSpeedTestProvider(providerId: String) = withContext(Dispatchers.IO) {
+        val safeId = providerId.trim().lowercase().ifBlank { "cloudflare" }
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            prefsSnapshot = prefsSnapshot.copy(defaultSpeedTestProviderId = safeId)
+            savePrefsLocked(prefsSnapshot)
+            _defaultSpeedTestProviderId.value = safeId
+        }
+    }
 
     suspend fun getProfileForNetwork(networkKeyHash: String): String? = withContext(Dispatchers.IO) {
         ioMutex.withLock {
@@ -400,9 +486,12 @@ class ProfileRepository(context: Context) {
 
     suspend fun clearNetworkCache() = withContext(Dispatchers.IO) {
         ioMutex.withLock {
-            prefsSnapshot = prefsSnapshot.copy(networkProfileCache = emptyMap())
+            prefsSnapshot = prefsSnapshot.copy(
+                networkProfileCache = emptyMap(),
+                networkProfileLabels = emptyMap()
+            )
             savePrefsLocked(prefsSnapshot)
-            _networkCacheCount.value = 0
+            syncNetworkStateFlowsLocked(prefsSnapshot)
         }
     }
 
@@ -779,6 +868,19 @@ class ProfileRepository(context: Context) {
         return cache
     }
 
+    private fun syncNetworkStateFlowsLocked(snapshot: ProfilePreferencesSnapshot) {
+        _networkCacheCount.value = snapshot.networkProfileCache.size
+        _savedNetworks.value = snapshot.networkProfileCache.entries.mapIndexed { idx, (keyHash, profileId) ->
+            val label = snapshot.networkProfileLabels[keyHash]?.takeIf { it.isNotBlank() }
+                ?: "Kayıtlı Ağ #${idx + 1}"
+            SavedNetworkEntry(
+                keyHash = keyHash,
+                label = label,
+                profileId = profileId
+            )
+        }.asReversed()
+    }
+
     private fun applySnapshotToFlows(snapshot: ProfilePreferencesSnapshot) {
         _selectedProfileId.value = snapshot.selectedProfileId
         _selectedDnsPresetId.value = snapshot.selectedDnsPresetId
@@ -791,7 +893,8 @@ class ProfileRepository(context: Context) {
         _autoStartOnBoot.value = snapshot.autoStartOnBoot
         _bypassDomains.value = snapshot.bypassDomains
         _dpiRoutingMode.value = snapshot.dpiRoutingMode
-        _networkCacheCount.value = snapshot.networkProfileCache.size
+        _defaultSpeedTestProviderId.value = snapshot.defaultSpeedTestProviderId
+        syncNetworkStateFlowsLocked(snapshot)
     }
 
     private fun mergeProfiles(

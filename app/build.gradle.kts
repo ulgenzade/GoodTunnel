@@ -29,8 +29,8 @@ android {
         applicationId = "com.goodtunnel.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.2.0-beta.3"
+        versionCode = 7
+        versionName = "1.2.0-beta.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
