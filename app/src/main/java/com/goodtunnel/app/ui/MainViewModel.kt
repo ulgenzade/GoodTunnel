@@ -1,7 +1,14 @@
 package com.goodtunnel.app.ui
 
 import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
+import android.net.wifi.WifiInfo
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.goodtunnel.app.BuildConfig
@@ -10,7 +17,9 @@ import com.goodtunnel.app.diagnostics.LeakTestEngine
 import com.goodtunnel.app.diagnostics.LeakTestResult
 import com.goodtunnel.app.diagnostics.SpeedTestEngine
 import com.goodtunnel.app.diagnostics.SpeedTestPhase
+import com.goodtunnel.app.diagnostics.SpeedTestProvider
 import com.goodtunnel.app.diagnostics.SpeedTestResult
+import com.goodtunnel.app.diagnostics.SpeedTestServer
 import com.goodtunnel.app.dns.DohPreset
 import com.goodtunnel.app.dns.LiveDnsEntry
 import com.goodtunnel.app.dns.LiveDnsMonitor
@@ -19,6 +28,7 @@ import com.goodtunnel.app.profile.DnsConfig
 import com.goodtunnel.app.profile.DpiProfile
 import com.goodtunnel.app.profile.DpiRoutingMode
 import com.goodtunnel.app.profile.ProfileRepository
+import com.goodtunnel.app.profile.SavedNetworkEntry
 import com.goodtunnel.app.profile.SplitTunnelMode
 import com.goodtunnel.app.profile.UdpConfig
 import com.goodtunnel.app.selector.ProfileEvaluation
@@ -96,7 +106,16 @@ data class MainUiState(
     val updateDownloadProgress: Float = 0f,
     val updateErrorMessage: String? = null,
     val pendingInstallApkPath: String? = null,
-    val snackbarMessage: String? = null
+    val snackbarMessage: String? = null,
+    val activeNetworkLabel: String = "Bilinmiyor",
+    val savedNetworkCount: Int = 0,
+    val savedNetworks: List<SavedNetworkEntry> = emptyList(),
+    val defaultSpeedTestProviderId: String = "cloudflare",
+    val selectedSpeedTestProvider: SpeedTestProvider = SpeedTestProvider.CLOUDFLARE,
+    val availableSpeedTestServers: List<SpeedTestServer> = emptyList(),
+    val selectedSpeedTestServer: SpeedTestServer? = null,
+    val isLoadingSpeedTestServers: Boolean = false,
+    val showWhatsNewDialog: Boolean = false
 ) {
     val selectedProfile: DpiProfile?
         get() = profiles.firstOrNull { it.id == selectedProfileId } ?: profiles.firstOrNull()
@@ -130,6 +149,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val scanConnectMutex = Mutex()
     private val speedTestRunId = AtomicLong(0L)
     private var speedTestJob: Job? = null
+    private var speedTestServerJob: Job? = null
     private var strategyScanJob: Job? = null
     private var updateDownloadJob: Job? = null
     private var isLoadingInstalledApps = false
@@ -162,14 +182,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val useProfileDns: Boolean,
         val autoStartOnBoot: Boolean,
         val bypassDomains: List<String>,
-        val dpiRoutingMode: DpiRoutingMode
-    )
-
-    private data class VpnRuntimeBundle(
-        val vpnState: VpnState,
-        val isAnotherVpnActive: Boolean,
-        val diagnosticEvents: List<DiagnosticEvent>,
-        val liveDnsEntries: List<LiveDnsEntry>
+        val dpiRoutingMode: DpiRoutingMode,
+        val networkCacheCount: Int,
+        val savedNetworks: List<SavedNetworkEntry>,
+        val defaultSpeedTestProviderId: String
     )
 
     private data class ActionState(
@@ -197,7 +213,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val updateDownloadProgress: Float = 0f,
         val updateErrorMessage: String? = null,
         val pendingInstallApkPath: String? = null,
-        val snackbarMessage: String? = null
+        val snackbarMessage: String? = null,
+        val selectedSpeedTestProvider: SpeedTestProvider = SpeedTestProvider.CLOUDFLARE,
+        val availableSpeedTestServers: List<SpeedTestServer> = emptyList(),
+        val selectedSpeedTestServer: SpeedTestServer? = null,
+        val isLoadingSpeedTestServers: Boolean = false,
+        val showWhatsNewDialog: Boolean = false
     ) {
         val isRunningSpeedTest: Boolean
             get() = speedTestResult.phase in setOf(
@@ -208,6 +229,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private val actionState = MutableStateFlow(ActionState())
+    private val activeNetworkLabelFlow = MutableStateFlow("Bilinmiyor")
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile
+    private var latestWifiInfo: WifiInfo? = null
 
     private val repoCoreFlow = combine(
         repository.profiles,
@@ -242,24 +268,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private val repoFlow = combine(
-        repoCoreFlow,
-        repoPrefsFlow,
-        repository.bypassDomains,
-        repository.dpiRoutingMode
-    ) { core, prefs, bypassDomains, dpiRoutingMode ->
-        RepoUiBundle(
-            profiles = core.profiles,
-            selectedProfileId = core.selectedProfileId,
-            selectedDnsPresetId = core.selectedDnsPresetId,
-            dropQuicOverride = core.dropQuicOverride,
-            excludedPackages = core.excludedPackages,
-            customTestDomains = prefs.customTestDomains,
-            splitTunnelMode = prefs.splitTunnelMode,
-            autoSwitchOnNetworkChange = prefs.autoSwitchOnNetworkChange,
-            useProfileDns = prefs.useProfileDns,
-            autoStartOnBoot = prefs.autoStartOnBoot,
-            bypassDomains = bypassDomains,
-            dpiRoutingMode = dpiRoutingMode
+        combine(
+            repoCoreFlow,
+            repoPrefsFlow,
+            repository.bypassDomains,
+            repository.dpiRoutingMode,
+            repository.networkCacheCount
+        ) { core, prefs, bypassDomains, dpiRoutingMode, cacheCount ->
+            RepoUiBundle(
+                profiles = core.profiles,
+                selectedProfileId = core.selectedProfileId,
+                selectedDnsPresetId = core.selectedDnsPresetId,
+                dropQuicOverride = core.dropQuicOverride,
+                excludedPackages = core.excludedPackages,
+                customTestDomains = prefs.customTestDomains,
+                splitTunnelMode = prefs.splitTunnelMode,
+                autoSwitchOnNetworkChange = prefs.autoSwitchOnNetworkChange,
+                useProfileDns = prefs.useProfileDns,
+                autoStartOnBoot = prefs.autoStartOnBoot,
+                bypassDomains = bypassDomains,
+                dpiRoutingMode = dpiRoutingMode,
+                networkCacheCount = cacheCount,
+                savedNetworks = emptyList(),
+                defaultSpeedTestProviderId = "cloudflare"
+            )
+        },
+        repository.savedNetworks,
+        repository.defaultSpeedTestProviderId
+    ) { base, savedNetworks, defaultProviderId ->
+        base.copy(
+            savedNetworks = savedNetworks,
+            defaultSpeedTestProviderId = defaultProviderId
         )
     }
 
@@ -267,15 +306,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         VpnStateHolder.state,
         VpnStateHolder.isAnotherVpnActive,
         VpnStateHolder.events,
-        LiveDnsMonitor.entries
-    ) { vpnState, anotherVpn, events, liveDnsEntries ->
-        VpnRuntimeBundle(
+        LiveDnsMonitor.entries,
+        activeNetworkLabelFlow
+    ) { vpnState, anotherVpn, events, liveDnsEntries, networkLabel ->
+        VpnRuntimeBundleWithNet(
             vpnState = vpnState,
             isAnotherVpnActive = anotherVpn,
             diagnosticEvents = events,
-            liveDnsEntries = liveDnsEntries
+            liveDnsEntries = liveDnsEntries,
+            activeNetworkLabel = networkLabel
         )
     }
+
+    private data class VpnRuntimeBundleWithNet(
+        val vpnState: VpnState,
+        val isAnotherVpnActive: Boolean,
+        val diagnosticEvents: List<DiagnosticEvent>,
+        val liveDnsEntries: List<LiveDnsEntry>,
+        val activeNetworkLabel: String
+    )
 
     val uiState: StateFlow<MainUiState> = combine(
         vpnRuntimeFlow,
@@ -323,7 +372,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             updateDownloadProgress = actions.updateDownloadProgress,
             updateErrorMessage = actions.updateErrorMessage,
             pendingInstallApkPath = actions.pendingInstallApkPath,
-            snackbarMessage = actions.snackbarMessage
+            snackbarMessage = actions.snackbarMessage,
+            activeNetworkLabel = vpn.activeNetworkLabel,
+            savedNetworkCount = repo.networkCacheCount,
+            savedNetworks = repo.savedNetworks,
+            defaultSpeedTestProviderId = repo.defaultSpeedTestProviderId,
+            selectedSpeedTestProvider = actions.selectedSpeedTestProvider,
+            availableSpeedTestServers = actions.availableSpeedTestServers,
+            selectedSpeedTestServer = actions.selectedSpeedTestServer,
+            isLoadingSpeedTestServers = actions.isLoadingSpeedTestServers,
+            showWhatsNewDialog = actions.showWhatsNewDialog
         )
     }.stateIn(
         scope = viewModelScope,
@@ -332,9 +390,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     init {
+        registerPhysicalNetworkObserver()
         viewModelScope.launch {
             runCatching { repository.initialize() }
                 .onSuccess {
+                    val defProvider = SpeedTestProvider.fromId(repository.defaultSpeedTestProviderId.value)
+                    actionState.update { it.copy(selectedSpeedTestProvider = defProvider) }
+                    val seenVersion = repository.lastSeenChangelogVersion.value
+                    val currentVersion = BuildConfig.VERSION_NAME
+                    if (seenVersion != currentVersion) {
+                        actionState.update { it.copy(showWhatsNewDialog = true) }
+                        repository.setLastSeenChangelogVersion(currentVersion)
+                    }
+                    syncActiveNetworkProfileIfDisconnected()
                     checkForUpdates(manual = false)
                 }
                 .onFailure { error ->
@@ -347,13 +415,196 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun registerPhysicalNetworkObserver() {
+        val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return
+        connectivityManager = cm
+        networkCallback?.let { oldCb ->
+            runCatching { cm.unregisterNetworkCallback(oldCb) }
+        }
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO
+        } else {
+            0
+        }
+        val callback = object : ConnectivityManager.NetworkCallback(flags) {
+            override fun onAvailable(network: Network) {
+                viewModelScope.launch { syncActiveNetworkProfileIfDisconnected() }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val info = networkCapabilities.transportInfo as? WifiInfo
+                    if (info != null) {
+                        latestWifiInfo = info
+                    }
+                }
+                viewModelScope.launch { syncActiveNetworkProfileIfDisconnected() }
+            }
+
+            override fun onLost(network: Network) {
+                latestWifiInfo = null
+                viewModelScope.launch { syncActiveNetworkProfileIfDisconnected() }
+            }
+        }
+        networkCallback = callback
+        runCatching { cm.registerNetworkCallback(request, callback) }
+    }
+
+    fun refreshActiveNetworkInfo() {
+        registerPhysicalNetworkObserver()
+        viewModelScope.launch { syncActiveNetworkProfileIfDisconnected() }
+    }
+
+    private suspend fun syncActiveNetworkProfileIfDisconnected() {
+        val snapshot = repository.getCurrentPhysicalNetworkSnapshot(latestWifiInfo)
+        activeNetworkLabelFlow.value = snapshot.label
+        repository.refreshSavedNetworkLabelIfGeneric(snapshot.keyHash, snapshot.label)
+
+        val vpnState = VpnStateHolder.state.value
+        val isDisconnected = vpnState is VpnState.Disconnected || vpnState is VpnState.Error
+        if (isDisconnected && repository.autoSwitchOnNetworkChange.value) {
+            val cachedProfileId = repository.getProfileForNetwork(snapshot.keyHash)
+            if (!cachedProfileId.isNullOrBlank() &&
+                cachedProfileId != repository.selectedProfileId.value &&
+                repository.getProfileById(cachedProfileId) != null
+            ) {
+                repository.selectProfile(cachedProfileId)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        networkCallback?.let { cb ->
+            runCatching { connectivityManager?.unregisterNetworkCallback(cb) }
+        }
+        networkCallback = null
+        super.onCleared()
+    }
+
     fun selectProfile(profileId: String) {
         viewModelScope.launch {
             repository.selectProfile(profileId)
+            val snapshot = repository.getCurrentPhysicalNetworkSnapshot(latestWifiInfo)
+            activeNetworkLabelFlow.value = snapshot.label
+            if (snapshot.label != "Çevrimdışı") {
+                repository.saveProfileForNetwork(snapshot.keyHash, profileId, snapshot.label)
+            }
             val profile = repository.profiles.value.firstOrNull { it.id == profileId }
             if (profile != null) {
                 actionState.update {
-                    it.copy(snackbarMessage = "\"${profile.name}\" profili seçildi.")
+                    it.copy(snackbarMessage = "\"${profile.name}\" profili seçildi ve bu ağ için kaydedildi.")
+                }
+            }
+        }
+    }
+
+    fun clearProbeResults() {
+        actionState.update {
+            it.copy(
+                probeResults = emptyList(),
+                strategyEvaluations = emptyList(),
+                recommendedProfileId = null,
+                selectorSummary = null,
+                lastTestedProfileName = null,
+                isLikelyIpOrUdpBlocked = false
+            )
+        }
+    }
+
+    fun clearLeakTestResult() {
+        actionState.update { it.copy(leakTestResult = null) }
+    }
+
+    fun clearSpeedTestResult() {
+        actionState.update { it.copy(speedTestResult = SpeedTestResult()) }
+    }
+
+    fun updateSavedNetworkProfile(keyHash: String, profileId: String) {
+        viewModelScope.launch {
+            repository.updateNetworkProfile(keyHash, profileId)
+            val snapshot = repository.getCurrentPhysicalNetworkSnapshot(latestWifiInfo)
+            if (snapshot.keyHash == keyHash) {
+                repository.selectProfile(profileId)
+            }
+            val pName = repository.getProfileById(profileId)?.name ?: profileId
+            actionState.update { it.copy(snackbarMessage = "Ağ için profil \"$pName\" olarak güncellendi.") }
+        }
+    }
+
+    fun renameSavedNetwork(keyHash: String, newLabel: String) {
+        viewModelScope.launch {
+            repository.renameSavedNetwork(keyHash, newLabel)
+            actionState.update { it.copy(snackbarMessage = "Ağ adı güncellendi.") }
+        }
+    }
+
+    fun removeSavedNetwork(keyHash: String) {
+        viewModelScope.launch {
+            repository.removeSavedNetwork(keyHash)
+            actionState.update { it.copy(snackbarMessage = "Kayıtlı ağ silindi.") }
+        }
+    }
+
+    fun selectSpeedTestProvider(provider: SpeedTestProvider) {
+        actionState.update {
+            it.copy(
+                selectedSpeedTestProvider = provider,
+                selectedSpeedTestServer = null,
+                availableSpeedTestServers = if (provider == SpeedTestProvider.CLOUDFLARE) {
+                    listOf(SpeedTestEngine.CLOUDFLARE_EDGE_SERVER)
+                } else {
+                    emptyList()
+                }
+            )
+        }
+        loadSpeedTestServers(provider)
+    }
+
+    fun setDefaultSpeedTestProvider(provider: SpeedTestProvider) {
+        viewModelScope.launch {
+            repository.setDefaultSpeedTestProvider(provider.id)
+            actionState.update {
+                it.copy(
+                    selectedSpeedTestProvider = provider,
+                    snackbarMessage = "Varsayılan hız testi altyapısı: ${provider.displayName}"
+                )
+            }
+        }
+    }
+
+    fun selectSpeedTestServer(server: SpeedTestServer?) {
+        actionState.update { it.copy(selectedSpeedTestServer = server) }
+    }
+
+    fun loadSpeedTestServers(
+        provider: SpeedTestProvider = actionState.value.selectedSpeedTestProvider,
+        searchQuery: String? = null
+    ) {
+        val viaTunnel = VpnStateHolder.state.value is VpnState.Connected
+        val proxyPort = if (viaTunnel) GoodTunnelVpnService.SOCKS_PORT else null
+        speedTestServerJob?.cancel()
+        actionState.update { it.copy(isLoadingSpeedTestServers = true) }
+        speedTestServerJob = viewModelScope.launch {
+            val servers = runCatching {
+                SpeedTestEngine.fetchServers(
+                    provider = provider,
+                    socksProxyPort = proxyPort,
+                    searchQuery = searchQuery
+                )
+            }.getOrDefault(emptyList())
+            actionState.update { state ->
+                if (state.selectedSpeedTestProvider == provider) {
+                    state.copy(
+                        availableSpeedTestServers = servers,
+                        isLoadingSpeedTestServers = false
+                    )
+                } else {
+                    state.copy(isLoadingSpeedTestServers = false)
                 }
             }
         }
@@ -592,9 +843,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val runId = speedTestRunId.incrementAndGet()
         val viaTunnel = VpnStateHolder.state.value is VpnState.Connected
         val proxyPort = if (viaTunnel) GoodTunnelVpnService.SOCKS_PORT else null
+        val provider = actionState.value.selectedSpeedTestProvider
+        val selectedServer = actionState.value.selectedSpeedTestServer
         speedTestJob = viewModelScope.launch {
             try {
-                SpeedTestEngine.runSpeedTest(socksProxyPort = proxyPort) { update ->
+                SpeedTestEngine.runSpeedTest(
+                    socksProxyPort = proxyPort,
+                    provider = provider,
+                    selectedServer = selectedServer
+                ) { update ->
                     if (speedTestRunId.get() == runId) {
                         actionState.update { it.copy(speedTestResult = update) }
                     }
@@ -1342,6 +1599,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!appUpdateManager.openManualReleasePage(targetUrl)) {
             actionState.update {
                 it.copy(snackbarMessage = "Tarayıcı açılamadı; GitHub Releases sayfası açılamıyor.")
+            }
+        }
+    }
+
+    fun openWhatsNewDialog() {
+        actionState.update { it.copy(showWhatsNewDialog = true) }
+    }
+
+    fun dismissWhatsNewDialog() {
+        actionState.update { it.copy(showWhatsNewDialog = false) }
+    }
+
+    fun openDetailedChangelogPage() {
+        if (!appUpdateManager.openManualReleasePage(AppUpdateManager.GITHUB_CHANGELOG_WEB_URL)) {
+            actionState.update {
+                it.copy(snackbarMessage = "Tarayıcı açılamadı; sürüm notları sayfası açılamıyor.")
             }
         }
     }

@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.VpnService
+import android.view.View
 import android.widget.RemoteViews
 import com.goodtunnel.app.MainActivity
 import com.goodtunnel.app.R
@@ -128,50 +129,59 @@ class GoodTunnelWidgetProvider : AppWidgetProvider() {
             val statusText: String
             val statusColor: Int
             val subtitleText: String
+            val speedText: String?
             val buttonText: String
             val btnRes: Int
+            val btnTextColor: Int
 
             when (state) {
                 is VpnState.Connected -> {
                     cachedProfileName = state.profileName
                     bgRes = R.drawable.widget_bg_connected
                     pillRes = R.drawable.widget_status_pill_connected
-                    statusText = "● Bağlı"
-                    statusColor = Color.parseColor("#34D399")
-                    val speedText = "↓ ${formatSpeedBps(state.rxSpeedBps)} ↑ ${formatSpeedBps(state.txSpeedBps)}"
-                    subtitleText = "${state.profileName} · $speedText"
+                    statusText = "● Şifreli"
+                    statusColor = Color.parseColor("#22C55E")
+                    subtitleText = state.profileName
+                    speedText = "↓ ${formatSpeedBps(state.rxSpeedBps)}  ↑ ${formatSpeedBps(state.txSpeedBps)}"
                     buttonText = "Kes"
                     btnRes = R.drawable.widget_btn_disconnect
+                    btnTextColor = Color.parseColor("#FCA5A5")
                 }
 
                 is VpnState.Connecting -> {
                     bgRes = R.drawable.widget_bg_disconnected
                     pillRes = R.drawable.widget_status_pill_connecting
                     statusText = "● Bağlanıyor"
-                    statusColor = Color.parseColor("#FBBF24")
+                    statusColor = Color.parseColor("#F59E0B")
                     subtitleText = cachedProfileName ?: "Tünel başlatılıyor…"
+                    speedText = null
                     buttonText = "Kes"
                     btnRes = R.drawable.widget_btn_connecting
+                    btnTextColor = Color.parseColor("#FCD34D")
                 }
 
                 is VpnState.Error -> {
                     bgRes = R.drawable.widget_bg_disconnected
                     pillRes = R.drawable.widget_status_pill_disconnected
-                    statusText = "● Kapalı"
+                    statusText = "● Hata"
                     statusColor = Color.parseColor("#EF4444")
                     subtitleText = cachedProfileName?.let { "$it · Hata" } ?: state.message
+                    speedText = null
                     buttonText = "Bağlan"
                     btnRes = R.drawable.widget_btn_connect
+                    btnTextColor = Color.parseColor("#09090B")
                 }
 
                 VpnState.Disconnected -> {
                     bgRes = R.drawable.widget_bg_disconnected
                     pillRes = R.drawable.widget_status_pill_disconnected
-                    statusText = "● Kapalı"
-                    statusColor = Color.parseColor("#94A3B8")
+                    statusText = "● Hazır"
+                    statusColor = Color.parseColor("#A1A1AA")
                     subtitleText = cachedProfileName ?: "Dokunarak bağlan"
+                    speedText = null
                     buttonText = "Bağlan"
                     btnRes = R.drawable.widget_btn_connect
+                    btnTextColor = Color.parseColor("#09090B")
                 }
             }
 
@@ -180,8 +190,15 @@ class GoodTunnelWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_status_text, statusText)
             views.setTextColor(R.id.widget_status_text, statusColor)
             views.setTextViewText(R.id.widget_subtitle_text, subtitleText)
+            if (speedText != null) {
+                views.setViewVisibility(R.id.widget_speed_text, View.VISIBLE)
+                views.setTextViewText(R.id.widget_speed_text, speedText)
+            } else {
+                views.setViewVisibility(R.id.widget_speed_text, View.GONE)
+            }
             views.setTextViewText(R.id.widget_toggle_button, buttonText)
             views.setInt(R.id.widget_toggle_button, "setBackgroundResource", btnRes)
+            views.setTextColor(R.id.widget_toggle_button, btnTextColor)
 
             val toggleIntent = Intent(ACTION_TOGGLE_VPN).apply {
                 component = ComponentName(appContext, GoodTunnelWidgetProvider::class.java)

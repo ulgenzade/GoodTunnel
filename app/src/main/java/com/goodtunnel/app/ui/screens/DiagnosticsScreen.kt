@@ -2,6 +2,7 @@ package com.goodtunnel.app.ui.screens
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.Paint
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -14,8 +15,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -27,47 +32,71 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -80,7 +109,9 @@ import com.goodtunnel.app.diagnostics.DiagnosticEvent
 import com.goodtunnel.app.diagnostics.LeakTestItem
 import com.goodtunnel.app.diagnostics.LeakTestResult
 import com.goodtunnel.app.diagnostics.SpeedTestPhase
+import com.goodtunnel.app.diagnostics.SpeedTestProvider
 import com.goodtunnel.app.diagnostics.SpeedTestResult
+import com.goodtunnel.app.diagnostics.SpeedTestServer
 import com.goodtunnel.app.dns.LiveDnsEntry
 import com.goodtunnel.app.profile.DpiProfile
 import com.goodtunnel.app.selector.ProfileEvaluation
@@ -88,8 +119,13 @@ import com.goodtunnel.app.selector.SmartProfileSelector
 import com.goodtunnel.app.selector.TargetProbeResult
 import com.goodtunnel.app.ui.GoodTunnelIcons
 import com.goodtunnel.app.ui.MainUiState
+import com.goodtunnel.app.ui.theme.EmeraldConnected
 import com.goodtunnel.app.ui.theme.EmeraldConnectedBright
 import com.goodtunnel.app.vpn.VpnState
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.ln
+import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -97,15 +133,9 @@ import java.util.Date
 import java.util.Locale
 
 enum class DiagnosticsSection(val label: String) {
-    STRATEGY("Strateji & BTK"),
+    STRATEGY("BTK & Strateji"),
     SPEEDTEST("Hız Testi"),
     LEAK_DNS("Sızıntı & DNS")
-}
-
-private fun diagnosticsSectionIndex(section: DiagnosticsSection): Int = when (section) {
-    DiagnosticsSection.STRATEGY -> 1
-    DiagnosticsSection.SPEEDTEST -> 3
-    DiagnosticsSection.LEAK_DNS -> 4
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -127,6 +157,15 @@ fun DiagnosticsScreen(
     onExportDiagnostics: () -> String = { "" },
     onShowMessage: (String) -> Unit = {},
     onClearLiveDns: () -> Unit = {},
+    onClearProbeResults: () -> Unit = {},
+    onClearSpeedTestResult: () -> Unit = {},
+    onClearLeakTestResult: () -> Unit = {},
+    onSelectSpeedTestProvider: (SpeedTestProvider) -> Unit = {},
+    onSetDefaultSpeedTestProvider: (SpeedTestProvider) -> Unit = {},
+    onSelectSpeedTestServer: (SpeedTestServer?) -> Unit = {},
+    onRefreshSpeedTestServers: () -> Unit = {},
+    onSearchSpeedTestServers: (String?) -> Unit = {},
+    onAddBypassDomain: (String) -> Unit = {},
     focusSection: DiagnosticsSection = DiagnosticsSection.STRATEGY,
     focusSectionTrigger: Int = 0,
     modifier: Modifier = Modifier
@@ -152,13 +191,12 @@ fun DiagnosticsScreen(
     val isVpnActive = uiState.vpnState is VpnState.Connected || uiState.vpnState is VpnState.Connecting
     val isVpnConnected = uiState.vpnState is VpnState.Connected
     val listState = rememberLazyListState()
-    val coroutineScope = rememberCoroutineScope()
     var activeSection by rememberSaveable { mutableStateOf(focusSection) }
 
     LaunchedEffect(focusSectionTrigger) {
         if (focusSectionTrigger > 0) {
             activeSection = focusSection
-            listState.animateScrollToItem(diagnosticsSectionIndex(focusSection))
+            listState.animateScrollToItem(0)
         }
     }
 
@@ -174,41 +212,63 @@ fun DiagnosticsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "diag_header", contentType = "header") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Tanılama ve Probe Testi",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "Gizlilik güvenli canlı olay akışı — trafik içeriği ve tam URL'ler asla loglanmaz.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Gizlilik güvenli canlı olay akışı — trafik içeriği ve tam URL'ler asla loglanmaz.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
-                    DiagnosticsSection.entries.forEach { section ->
-                        FilterChip(
-                            selected = activeSection == section,
-                            onClick = {
-                                activeSection = section
-                                coroutineScope.launch {
-                                    listState.animateScrollToItem(diagnosticsSectionIndex(section))
-                                }
-                            },
-                            label = { Text(text = section.label, maxLines = 1) }
-                        )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        DiagnosticsSection.entries.forEach { section ->
+                            val selected = activeSection == section
+                            val pillBg by animateColorAsState(
+                                targetValue = if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
+                                animationSpec = tween(180),
+                                label = "diag_seg_bg_${section.name}"
+                            )
+                            val fgColor by animateColorAsState(
+                                targetValue = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                animationSpec = tween(180),
+                                label = "diag_seg_fg_${section.name}"
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(pillBg)
+                                    .clickable { activeSection = section }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = section.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = fgColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
+
+        when (activeSection) {
+            DiagnosticsSection.STRATEGY -> {
 
         // BTK Engelli Site & Strateji Ping Testi Kontrol Kartı (Sayfa başı, index 1)
         item(key = "probe_control", contentType = "probe_control") {
@@ -216,7 +276,7 @@ fun DiagnosticsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
@@ -225,11 +285,32 @@ fun DiagnosticsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "BTK Engelli Site & Strateji Testi",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "BTK Engelli Site & Strateji Testi",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (uiState.probeResults.isNotEmpty() || uiState.strategyEvaluations.isNotEmpty()) {
+                                IconButton(
+                                    onClick = onClearProbeResults,
+                                    enabled = !uiState.isTestingProfile && !uiState.isScanningAllProfiles,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteSweep,
+                                        contentDescription = "Test sonuçlarını temizle",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
                         Text(
                             text = if (isVpnActive) {
                                 "Hızlı ping aktif tünel üzerinden çalışır. Tümünü Tara veya Tara & Otomatik Bağlan seçildiğinde VPN geçici olarak durdurulup tüm profiller taranır."
@@ -499,34 +580,51 @@ fun DiagnosticsScreen(
                 }
             }
         }
+            }
 
-        // Hız Testi (Speedtest) Kartı (index 3)
+            DiagnosticsSection.SPEEDTEST -> {
+        // Hız Testi (Speedtest) Kartı
         item(key = "speed_test_card", contentType = "speed_test") {
             SpeedTestCard(
                 speedTestResult = uiState.speedTestResult,
                 isRunning = uiState.isRunningSpeedTest,
                 isVpnConnected = isVpnConnected,
+                selectedProvider = uiState.selectedSpeedTestProvider,
+                defaultProviderId = uiState.defaultSpeedTestProviderId,
+                availableServers = uiState.availableSpeedTestServers,
+                selectedServer = uiState.selectedSpeedTestServer,
+                isLoadingServers = uiState.isLoadingSpeedTestServers,
                 onStart = onStartSpeedTest,
-                onCancel = onCancelSpeedTest
+                onCancel = onCancelSpeedTest,
+                onClear = onClearSpeedTestResult,
+                onSelectProvider = onSelectSpeedTestProvider,
+                onSetDefaultProvider = onSetDefaultSpeedTestProvider,
+                onSelectServer = onSelectSpeedTestServer,
+                onRefreshServers = onRefreshSpeedTestServers,
+                onSearchServers = onSearchSpeedTestServers
             )
         }
+            }
 
-        // DNS & IPv6 Sızıntı Testi Kartı (index 4)
+            DiagnosticsSection.LEAK_DNS -> {
+        // DNS & IPv6 Sızıntı Testi Kartı
         item(key = "leak_test_card", contentType = "leak_test") {
             LeakTestCard(
                 leakTestResult = uiState.leakTestResult,
                 isRunning = uiState.isLeakTestRunning,
-                onRunLeakTest = onRunLeakTest
+                onRunLeakTest = onRunLeakTest,
+                onClear = onClearLeakTestResult
             )
         }
 
-        // Canlı Şifreli DNS (DoH) Monitörü (RAM-Only Accordion, index 5)
+        // Canlı Şifreli DNS (DoH) Monitörü (RAM-Only Accordion)
         item(key = "live_dns_monitor_card", contentType = "live_dns_monitor") {
             LiveDnsMonitorCard(
                 entries = uiState.liveDnsEntries,
                 isExpanded = isLiveDnsExpanded,
                 onToggleExpand = { isLiveDnsExpanded = !isLiveDnsExpanded },
-                onClear = onClearLiveDns
+                onClear = onClearLiveDns,
+                onAddBypassDomain = onAddBypassDomain
             )
         }
 
@@ -607,6 +705,8 @@ fun DiagnosticsScreen(
                 )
             }
         }
+            }
+        }
     }
 }
 
@@ -660,17 +760,31 @@ private fun SpeedTestCard(
     speedTestResult: SpeedTestResult,
     isRunning: Boolean,
     isVpnConnected: Boolean,
+    selectedProvider: SpeedTestProvider,
+    defaultProviderId: String,
+    availableServers: List<SpeedTestServer>,
+    selectedServer: SpeedTestServer?,
+    isLoadingServers: Boolean,
     onStart: () -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onClear: () -> Unit = {},
+    onSelectProvider: (SpeedTestProvider) -> Unit = {},
+    onSetDefaultProvider: (SpeedTestProvider) -> Unit = {},
+    onSelectServer: (SpeedTestServer?) -> Unit = {},
+    onRefreshServers: () -> Unit = {},
+    onSearchServers: (String?) -> Unit = {}
 ) {
+    var showServerDialog by remember { mutableStateOf(false) }
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val connectedGreen = if (isDark) EmeraldConnectedBright else EmeraldConnected
     val badgeText = if (isVpnConnected) "Tünel Üzerinden" else "Doğrudan Ağ"
     val badgeBg = if (isVpnConnected) {
-        EmeraldConnectedBright.copy(alpha = 0.16f)
+        connectedGreen.copy(alpha = 0.16f)
     } else {
         MaterialTheme.colorScheme.secondaryContainer
     }
     val badgeColor = if (isVpnConnected) {
-        EmeraldConnectedBright
+        connectedGreen
     } else {
         MaterialTheme.colorScheme.onSecondaryContainer
     }
@@ -679,6 +793,20 @@ private fun SpeedTestCard(
     val pingSubValue = "ms • J:${speedTestResult.jitterMs ?: "-"}"
     val downloadValue = speedTestResult.downloadMbps?.let { String.format(Locale.US, "%.1f", it) } ?: "--"
     val uploadValue = speedTestResult.uploadMbps?.let { String.format(Locale.US, "%.1f", it) } ?: "--"
+
+    val gaugeMbps = when (speedTestResult.phase) {
+        SpeedTestPhase.UPLOAD -> (speedTestResult.uploadMbps ?: 0.0).toFloat()
+        SpeedTestPhase.DOWNLOAD -> (speedTestResult.downloadMbps ?: 0.0).toFloat()
+        else -> (speedTestResult.downloadMbps ?: 0.0).toFloat()
+    }
+    val gaugeLabel = when (speedTestResult.phase) {
+        SpeedTestPhase.PING -> "Ping ölçülüyor"
+        SpeedTestPhase.DOWNLOAD -> "İndirme hızı"
+        SpeedTestPhase.UPLOAD -> "Yükleme hızı"
+        else -> if (speedTestResult.downloadMbps != null) "İndirme sonucu" else "Ölçüme hazır"
+    }
+    val hasResult = !isRunning && (speedTestResult.downloadMbps != null || speedTestResult.pingMs != null)
+    val isSelectedDefault = selectedProvider.id == defaultProviderId
 
     val animatedProgress by animateFloatAsState(
         targetValue = speedTestResult.progress.coerceIn(0f, 1f),
@@ -699,7 +827,7 @@ private fun SpeedTestCard(
         modifier = Modifier
             .fillMaxWidth()
             .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, cardBorderColor)
     ) {
@@ -713,21 +841,219 @@ private fun SpeedTestCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Hız Testi (Speedtest)",
+                    text = "Hız Testi",
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = badgeBg
+                    ) {
+                        Text(
+                            text = badgeText,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = badgeColor,
+                            maxLines = 1
+                        )
+                    }
+                    if (hasResult) {
+                        IconButton(
+                            onClick = onClear,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteSweep,
+                                contentDescription = "Hız testi sonucunu temizle",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3'lü Sağlayıcı Segmented Şeridi (Cloudflare | Ookla | LibreSpeed)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = badgeBg
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        SpeedTestProvider.entries.forEach { provider ->
+                            val selected = selectedProvider == provider
+                            val isDef = provider.id == defaultProviderId
+                            val pillBg by animateColorAsState(
+                                targetValue = if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
+                                animationSpec = tween(180),
+                                label = "st_prov_bg_${provider.name}"
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(pillBg)
+                                    .clickable(enabled = !isRunning) { onSelectProvider(provider) }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (isDef) "${provider.displayName} ★" else provider.displayName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = badgeText,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        text = if (isSelectedDefault) {
+                            "${selectedProvider.displayName} (Varsayılan)"
+                        } else {
+                            "Altyapı: ${selectedProvider.displayName}"
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = badgeColor
+                        color = if (isSelectedDefault) connectedGreen else MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (!isSelectedDefault && !isRunning) {
+                        Text(
+                            text = "Varsayılan Yap",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onSetDefaultProvider(selectedProvider) }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            // Sunucu Seçici Satırı
+            Surface(
+                onClick = {
+                    if (!isRunning) {
+                        onRefreshServers()
+                        showServerDialog = true
+                    }
+                },
+                enabled = !isRunning,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val serverSelectorText = when {
+                        selectedServer != null -> {
+                            val loc = selectedServer.location.trim()
+                            val name = selectedServer.name.trim()
+                            val joined = if (loc.isNotEmpty() && !loc.equals(name, ignoreCase = true)) {
+                                "$loc • $name"
+                            } else {
+                                name
+                            }
+                            "Sunucu: $joined"
+                        }
+                        speedTestResult.phase != SpeedTestPhase.IDLE && speedTestResult.serverLabel.isNotBlank() ->
+                            "Sunucu: Otomatik (${speedTestResult.serverLabel})"
+                        else -> "Sunucu: Otomatik (En Yakın)"
+                    }
+                    Text(
+                        text = serverSelectorText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Seç ›",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            SpeedometerGauge(
+                mbps = gaugeMbps,
+                phaseLabel = gaugeLabel,
+                accentColor = if (speedTestResult.phase == SpeedTestPhase.UPLOAD) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    connectedGreen
+                }
+            )
+
+            val activeServerText = speedTestResult.serverLabel
+                .takeIf { it.isNotBlank() && speedTestResult.phase != SpeedTestPhase.IDLE }
+            AnimatedVisibility(
+                visible = activeServerText != null,
+                enter = fadeIn(animationSpec = tween(180)) + expandVertically(),
+                exit = fadeOut(animationSpec = tween(140)) + shrinkVertically()
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(connectedGreen)
+                        )
+                        Text(
+                            text = "Test Sunucusu: ${activeServerText.orEmpty()}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
 
@@ -828,6 +1154,666 @@ private fun SpeedTestCard(
                     Text("Hız Testini Başlat")
                 }
             }
+        }
+    }
+
+    if (showServerDialog) {
+        SpeedTestServerPickerSheet(
+            selectedProvider = selectedProvider,
+            availableServers = availableServers,
+            selectedServer = selectedServer,
+            isLoadingServers = isLoadingServers,
+            connectedGreen = connectedGreen,
+            onSelectServer = { server ->
+                onSelectServer(server)
+                showServerDialog = false
+            },
+            onRefreshServers = onRefreshServers,
+            onSearchServers = onSearchServers,
+            onDismiss = { showServerDialog = false }
+        )
+    }
+}
+
+private val OOKLA_TR_CITY_CHIPS = listOf(
+    "İstanbul", "Ankara", "İzmir", "Bursa", "Antalya", "Adana",
+    "Konya", "Gaziantep", "Samsun", "Trabzon", "Erzurum", "Kayseri",
+    "Mersin", "Eskişehir", "Kocaeli", "Diyarbakır", "Denizli", "Sakarya",
+    "Şanlıurfa", "Malatya", "Muğla", "Hatay", "Tekirdağ", "Balıkesir",
+    "Aydın", "Manisa", "Van", "Sivas", "Elazığ", "Ordu",
+    "Çanakkale", "Kahramanmaraş"
+)
+
+private fun normalizeSearchText(text: String): String {
+    return text.lowercase(Locale("tr", "TR"))
+        .replace('ı', 'i')
+        .replace('ş', 's')
+        .replace('ğ', 'g')
+        .replace('ü', 'u')
+        .replace('ö', 'o')
+        .replace('ç', 'c')
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SpeedTestServerPickerSheet(
+    selectedProvider: SpeedTestProvider,
+    availableServers: List<SpeedTestServer>,
+    selectedServer: SpeedTestServer?,
+    isLoadingServers: Boolean,
+    connectedGreen: Color,
+    onSelectServer: (SpeedTestServer?) -> Unit,
+    onRefreshServers: () -> Unit,
+    onSearchServers: (String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var searchQuery by remember(selectedProvider) { mutableStateOf("") }
+    var selectedCityChip by remember(selectedProvider) { mutableStateOf<String?>(null) }
+    var hasRemoteSearch by remember(selectedProvider) { mutableStateOf(false) }
+
+    LaunchedEffect(searchQuery, selectedProvider, selectedCityChip) {
+        if (selectedProvider != SpeedTestProvider.OOKLA) return@LaunchedEffect
+        if (selectedCityChip != null) return@LaunchedEffect
+        val trimmed = searchQuery.trim()
+        if (trimmed.isEmpty()) {
+            if (hasRemoteSearch) {
+                hasRemoteSearch = false
+                onSearchServers(null)
+            }
+            return@LaunchedEffect
+        }
+        if (trimmed.length >= 2) {
+            delay(450L)
+            hasRemoteSearch = true
+            onSearchServers(normalizeSearchText(trimmed))
+        }
+    }
+
+    val normalizedQuery = remember(searchQuery) { normalizeSearchText(searchQuery.trim()) }
+    val filteredServers = remember(availableServers, normalizedQuery, selectedProvider) {
+        if (selectedProvider == SpeedTestProvider.CLOUDFLARE || normalizedQuery.isEmpty()) {
+            availableServers
+        } else {
+            availableServers.filter { server ->
+                normalizeSearchText(server.name).contains(normalizedQuery) ||
+                    normalizeSearchText(server.location).contains(normalizedQuery) ||
+                    normalizeSearchText(server.host).contains(normalizedQuery)
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = {
+            BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "${selectedProvider.displayName} Sunucuları",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (selectedProvider != SpeedTestProvider.CLOUDFLARE && filteredServers.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Text(
+                                text = "${filteredServers.size}",
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                IconButton(
+                    onClick = {
+                        val activeCity = selectedCityChip
+                        if (selectedProvider == SpeedTestProvider.OOKLA && activeCity != null) {
+                            onSearchServers(normalizeSearchText(activeCity))
+                        } else if (selectedProvider == SpeedTestProvider.OOKLA && hasRemoteSearch && normalizedQuery.length >= 2) {
+                            onSearchServers(normalizedQuery)
+                        } else {
+                            searchQuery = ""
+                            selectedCityChip = null
+                            hasRemoteSearch = false
+                            onRefreshServers()
+                        }
+                    },
+                    enabled = !isLoadingServers
+                ) {
+                    if (isLoadingServers) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Sunucuları yenile",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (selectedProvider == SpeedTestProvider.CLOUDFLARE) {
+                val detectedEdge = availableServers.firstOrNull()
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (detectedEdge != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(connectedGreen)
+                                )
+                                Text(
+                                    text = "${detectedEdge.location} • ${detectedEdge.name}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Cloudflare Anycast ağı, hız testini otomatik olarak en yakın uygun veri merkezine yönlendirir; manuel sunucu seçimi bulunmaz.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                SpeedTestServerOptionCard(
+                    title = "Otomatik (Anycast Edge)",
+                    subtitle = "Cloudflare ağı en yakın veri merkezini otomatik seçer",
+                    locationBadge = "Önerilen",
+                    isSelected = true,
+                    connectedGreen = connectedGreen,
+                    onClick = { onSelectServer(null) }
+                )
+            } else {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    placeholder = {
+                        Text(
+                            text = if (selectedCityChip != null) {
+                                "$selectedCityChip içinde operatör ara..."
+                            } else {
+                                "Şehir veya operatör ara..."
+                            },
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    searchQuery = ""
+                                    if (selectedCityChip == null && hasRemoteSearch) {
+                                        hasRemoteSearch = false
+                                        onSearchServers(null)
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Aramayı temizle",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = connectedGreen,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                    )
+                )
+
+                if (selectedProvider == SpeedTestProvider.OOKLA) {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item(key = "city_all") {
+                            FilterChip(
+                                selected = selectedCityChip == null && searchQuery.isBlank(),
+                                onClick = {
+                                    selectedCityChip = null
+                                    searchQuery = ""
+                                    if (hasRemoteSearch) {
+                                        hasRemoteSearch = false
+                                        onSearchServers(null)
+                                    }
+                                },
+                                label = { Text("Tümü", maxLines = 1) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = connectedGreen.copy(alpha = 0.16f),
+                                    selectedLabelColor = connectedGreen
+                                )
+                            )
+                        }
+                        items(
+                            items = OOKLA_TR_CITY_CHIPS,
+                            key = { it }
+                        ) { city ->
+                            FilterChip(
+                                selected = selectedCityChip == city,
+                                onClick = {
+                                    selectedCityChip = city
+                                    searchQuery = ""
+                                    hasRemoteSearch = true
+                                    onSearchServers(normalizeSearchText(city))
+                                },
+                                label = { Text(city, maxLines = 1) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = connectedGreen.copy(alpha = 0.16f),
+                                    selectedLabelColor = connectedGreen
+                                )
+                            )
+                        }
+                    }
+                }
+
+                if (isLoadingServers) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp),
+                        color = connectedGreen
+                    )
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 400.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item(key = "auto_server_option") {
+                        SpeedTestServerOptionCard(
+                            title = "Otomatik (En Yakın)",
+                            subtitle = "Başlatınca uygun sunucuyu otomatik seçer",
+                            locationBadge = null,
+                            isSelected = selectedServer == null,
+                            connectedGreen = connectedGreen,
+                            onClick = { onSelectServer(null) }
+                        )
+                    }
+
+                    if (isLoadingServers && filteredServers.isEmpty()) {
+                        item(key = "servers_loading") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 20.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Sunucular yükleniyor…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else if (filteredServers.isEmpty()) {
+                        item(key = "servers_empty") {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Text(
+                                    text = when {
+                                        normalizedQuery.isNotEmpty() ->
+                                            "\"${searchQuery.trim()}\" için eşleşen sunucu bulunamadı."
+                                        selectedCityChip != null ->
+                                            "$selectedCityChip için aktif sunucu bulunamadı."
+                                        else ->
+                                            "Sunucu listesi çekilemedi. Otomatik seçim ile test etmeyi deneyin."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        items(
+                            items = filteredServers,
+                            key = { it.id }
+                        ) { server ->
+                            SpeedTestServerOptionCard(
+                                title = server.name,
+                                subtitle = server.host,
+                                locationBadge = server.location.takeIf { it.isNotBlank() },
+                                isSelected = selectedServer?.id == server.id,
+                                connectedGreen = connectedGreen,
+                                onClick = { onSelectServer(server) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpeedTestServerOptionCard(
+    title: String,
+    subtitle: String,
+    locationBadge: String?,
+    isSelected: Boolean,
+    connectedGreen: Color,
+    onClick: () -> Unit
+) {
+    val bgColor = if (isSelected) {
+        connectedGreen.copy(alpha = 0.10f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val borderColor = if (isSelected) {
+        connectedGreen.copy(alpha = 0.6f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
+
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (!locationBadge.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isSelected) {
+                                connectedGreen.copy(alpha = 0.16f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            }
+                        ) {
+                            Text(
+                                text = locationBadge,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = if (isSelected) {
+                                    connectedGreen
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = "Seçili",
+                    tint = connectedGreen,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpeedometerGauge(
+    mbps: Float,
+    phaseLabel: String,
+    accentColor: Color
+) {
+    val normalizedTarget = remember(mbps) {
+        val clamped = mbps.coerceIn(0f, 500f)
+        (ln(1f + clamped) / ln(501f)).coerceIn(0f, 1f)
+    }
+    val animatedFraction by animateFloatAsState(
+        targetValue = normalizedTarget,
+        animationSpec = spring(
+            dampingRatio = 0.75f,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "speedometer_fraction"
+    )
+    val animatedDisplayMbps by animateFloatAsState(
+        targetValue = mbps.coerceAtLeast(0f),
+        animationSpec = spring(
+            dampingRatio = 0.8f,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "speedometer_mbps"
+    )
+
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val tickColor = MaterialTheme.colorScheme.outline
+    val hubColor = MaterialTheme.colorScheme.onSurface
+    val labelTextColor = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(234.dp),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Canvas(
+            modifier = Modifier
+                .size(236.dp)
+                .padding(top = 6.dp)
+        ) {
+            val strokePx = 12.dp.toPx()
+            val arcInset = strokePx / 2f
+            val arcSize = Size(size.width - strokePx, size.height - strokePx)
+            val topLeft = Offset(arcInset, arcInset)
+            val startAngle = 150f
+            val sweepTotal = 240f
+
+            // Arka plan yay izi
+            drawArc(
+                color = trackColor,
+                startAngle = startAngle,
+                sweepAngle = sweepTotal,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            )
+
+            // Dolan hız yayı
+            if (animatedFraction > 0.005f) {
+                drawArc(
+                    color = accentColor,
+                    startAngle = startAngle,
+                    sweepAngle = sweepTotal * animatedFraction,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                )
+            }
+
+            // Kadran tik işaretleri & sayısal ölçek etiketleri
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val outerR = (arcSize.minDimension / 2f) - strokePx * 0.9f
+            val innerR = outerR - 8.dp.toPx()
+            val tickCount = 12
+            for (i in 0..tickCount) {
+                val deg = startAngle + (sweepTotal * i / tickCount.toFloat())
+                val rad = deg * (PI.toFloat() / 180f)
+                val p1 = Offset(center.x + cos(rad) * innerR, center.y + sin(rad) * innerR)
+                val p2 = Offset(center.x + cos(rad) * outerR, center.y + sin(rad) * outerR)
+                val activeTick = (i / tickCount.toFloat()) <= animatedFraction + 0.01f
+                drawLine(
+                    color = if (activeTick && animatedFraction > 0.01f) accentColor else tickColor,
+                    start = p1,
+                    end = p2,
+                    strokeWidth = if (i % 3 == 0) 2.2.dp.toPx() else 1.2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+
+            val labelPaint = Paint().apply {
+                isAntiAlias = true
+                textAlign = Paint.Align.CENTER
+                textSize = 10.dp.toPx()
+                color = labelTextColor
+            }
+            val labelR = outerR - 18.dp.toPx()
+            val scaleMarks = listOf(0, 10, 50, 100, 250, 500)
+            scaleMarks.forEach { mark ->
+                val frac = (ln(1f + mark.toFloat()) / ln(501f)).coerceIn(0f, 1f)
+                val deg = startAngle + sweepTotal * frac
+                val rad = deg * (PI.toFloat() / 180f)
+                val lx = center.x + cos(rad) * labelR
+                val ly = center.y + sin(rad) * labelR + 3.5.dp.toPx()
+                drawContext.canvas.nativeCanvas.drawText(mark.toString(), lx, ly, labelPaint)
+            }
+
+            // Konik ibre (merkez göbeği açık)
+            val needleDeg = startAngle + (sweepTotal * animatedFraction)
+            val needleRad = needleDeg * (PI.toFloat() / 180f)
+            val perpRad = needleRad + (PI.toFloat() / 2f)
+            val needleLen = outerR - 10.dp.toPx()
+            val baseHalfWidth = 3.2.dp.toPx()
+            val tipHalfWidth = 0.8.dp.toPx()
+
+            val tipCenter = Offset(center.x + cos(needleRad) * needleLen, center.y + sin(needleRad) * needleLen)
+            val needlePath = Path().apply {
+                moveTo(center.x + cos(perpRad) * baseHalfWidth, center.y + sin(perpRad) * baseHalfWidth)
+                lineTo(tipCenter.x + cos(perpRad) * tipHalfWidth, tipCenter.y + sin(perpRad) * tipHalfWidth)
+                lineTo(tipCenter.x - cos(perpRad) * tipHalfWidth, tipCenter.y - sin(perpRad) * tipHalfWidth)
+                lineTo(center.x - cos(perpRad) * baseHalfWidth, center.y - sin(perpRad) * baseHalfWidth)
+                close()
+            }
+            drawPath(path = needlePath, color = hubColor)
+            drawCircle(
+                color = accentColor,
+                radius = 7.dp.toPx(),
+                center = center
+            )
+        }
+
+        // Hız rakamları ibre merkezinin ALTINDA, açık yay boşluğunda konumlanır
+        Column(
+            modifier = Modifier.padding(top = 148.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = if (animatedDisplayMbps >= 0.05f) {
+                    String.format(Locale.US, "%.1f", animatedDisplayMbps)
+                } else {
+                    "0.0"
+                },
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontFeatureSettings = "tnum"
+                ),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "Mbps • $phaseLabel",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
         }
     }
 }
@@ -1368,7 +2354,8 @@ private fun ProbeResultRow(probe: TargetProbeResult) {
 private fun LeakTestCard(
     leakTestResult: LeakTestResult?,
     isRunning: Boolean,
-    onRunLeakTest: () -> Unit
+    onRunLeakTest: () -> Unit,
+    onClear: () -> Unit = {}
 ) {
     val cardBorderColor by animateColorAsState(
         targetValue = when {
@@ -1384,7 +2371,7 @@ private fun LeakTestCard(
         modifier = Modifier
             .fillMaxWidth()
             .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, cardBorderColor)
     ) {
@@ -1407,18 +2394,36 @@ private fun LeakTestCard(
                 if (leakTestResult != null) {
                     val passed = leakTestResult.overallPassed
                     val badgeColor = if (passed) EmeraldConnectedBright else MaterialTheme.colorScheme.error
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = badgeColor.copy(alpha = 0.16f)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(
-                            text = if (passed) "Sızıntı Yok" else "Uyarı",
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = badgeColor,
-                            maxLines = 1
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = badgeColor.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = if (passed) "Sızıntı Yok" else "Uyarı",
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = badgeColor,
+                                maxLines = 1
+                            )
+                        }
+                        if (!isRunning) {
+                            IconButton(
+                                onClick = onClear,
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteSweep,
+                                    contentDescription = "Sızıntı testi sonucunu temizle",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1676,7 +2681,8 @@ private fun LiveDnsMonitorCard(
     entries: List<LiveDnsEntry>,
     isExpanded: Boolean,
     onToggleExpand: () -> Unit,
-    onClear: () -> Unit
+    onClear: () -> Unit,
+    onAddBypassDomain: (String) -> Unit = {}
 ) {
     val recentEntries = remember(entries) { entries.take(20) }
     val arrowRotation by animateFloatAsState(
@@ -1690,7 +2696,7 @@ private fun LiveDnsMonitorCard(
         modifier = Modifier
             .fillMaxWidth()
             .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
@@ -1791,7 +2797,10 @@ private fun LiveDnsMonitorCard(
                         )
                     } else {
                         recentEntries.forEach { entry ->
-                            LiveDnsEntryRow(entry = entry)
+                            LiveDnsEntryRow(
+                                entry = entry,
+                                onAddBypass = { onAddBypassDomain(entry.domain) }
+                            )
                         }
                     }
                 }
@@ -1801,7 +2810,10 @@ private fun LiveDnsMonitorCard(
 }
 
 @Composable
-private fun LiveDnsEntryRow(entry: LiveDnsEntry) {
+private fun LiveDnsEntryRow(
+    entry: LiveDnsEntry,
+    onAddBypass: () -> Unit = {}
+) {
     val (badgeText, badgeColor) = when {
         !entry.success -> "Hata" to MaterialTheme.colorScheme.error
         entry.cached -> "Önbellek" to MaterialTheme.colorScheme.secondary
@@ -1830,14 +2842,14 @@ private fun LiveDnsEntryRow(entry: LiveDnsEntry) {
                 overflow = TextOverflow.Ellipsis
             )
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(6.dp))
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text(
-                    text = "${entry.latencyMs} ms",
+                    text = "${entry.latencyMs}ms",
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = FontFamily.Monospace,
                         fontFeatureSettings = "tnum"
@@ -1851,10 +2863,26 @@ private fun LiveDnsEntryRow(entry: LiveDnsEntry) {
                 ) {
                     Text(
                         text = badgeText,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = badgeColor,
+                        maxLines = 1
+                    )
+                }
+
+                Surface(
+                    onClick = onAddBypass,
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Text(
+                        text = "+ İstisna",
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1
                     )
                 }

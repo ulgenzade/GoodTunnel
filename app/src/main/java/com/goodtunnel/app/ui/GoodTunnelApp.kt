@@ -2,13 +2,23 @@ package com.goodtunnel.app.ui
 
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,23 +30,23 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -44,7 +54,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,11 +65,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
@@ -76,6 +89,7 @@ import com.goodtunnel.app.ui.screens.DiagnosticsSection
 import com.goodtunnel.app.ui.screens.HomeScreen
 import com.goodtunnel.app.ui.screens.ProfilesScreen
 import com.goodtunnel.app.ui.screens.SettingsScreen
+import com.goodtunnel.app.ui.theme.EmeraldConnected
 import com.goodtunnel.app.ui.theme.EmeraldConnectedBright
 import com.goodtunnel.app.update.AppUpdateInfo
 import com.goodtunnel.app.vpn.VpnState
@@ -88,7 +102,6 @@ enum class GoodTunnelTab(val label: String) {
     SETTINGS("Ayarlar")
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GoodTunnelApp(
     onConnectRequested: (profileId: String, dnsServerId: String, dropQuic: Boolean) -> Unit,
@@ -139,77 +152,17 @@ fun GoodTunnelApp(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
-            CenterAlignedTopAppBar(
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    titleContentColor = MaterialTheme.colorScheme.onBackground
-                ),
-                title = {
-                    val statusDotColor by animateColorAsState(
-                        targetValue = when (uiState.vpnState) {
-                            is VpnState.Connected -> EmeraldConnectedBright
-                            is VpnState.Connecting -> MaterialTheme.colorScheme.tertiary
-                            is VpnState.Error -> MaterialTheme.colorScheme.error
-                            VpnState.Disconnected -> MaterialTheme.colorScheme.outline
-                        },
-                        animationSpec = tween(300),
-                        label = "top_bar_status_dot_color"
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            modifier = Modifier.size(10.dp),
-                            shape = CircleShape,
-                            color = statusDotColor
-                        ) {}
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "GoodTunnel",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
+            GoodTunnelTopBar(
+                activeTab = activeTab,
+                selectedProfileName = uiState.selectedProfile?.name,
+                vpnState = uiState.vpnState
             )
         },
         bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface
-            ) {
-                GoodTunnelTab.entries.forEach { tab ->
-                    val selected = tab == activeTab
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = { activeTab = tab },
-                        icon = {
-                            Icon(
-                                imageVector = when (tab) {
-                                    GoodTunnelTab.CONNECT -> GoodTunnelIcons.Shield
-                                    GoodTunnelTab.PROFILES -> GoodTunnelIcons.Layers
-                                    GoodTunnelTab.DIAGNOSTICS -> GoodTunnelIcons.ActivityPulse
-                                    GoodTunnelTab.SETTINGS -> GoodTunnelIcons.Sliders
-                                },
-                                contentDescription = tab.label,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = tab.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1
-                            )
-                        },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    )
-                }
-            }
+            FloatingPillNavBar(
+                activeTab = activeTab,
+                onTabSelected = { activeTab = it }
+            )
         }
     ) { innerPadding ->
         Box(
@@ -253,6 +206,8 @@ fun GoodTunnelApp(
                             onToggleDropQuic = viewModel::setDropQuicEnabled,
                             onOpenProfiles = { activeTab = GoodTunnelTab.PROFILES },
                             onOpenDiagnostics = { activeTab = GoodTunnelTab.DIAGNOSTICS },
+                            onSelectProfile = viewModel::selectProfile,
+                            onOpenSettings = { activeTab = GoodTunnelTab.SETTINGS },
                             onFindBestProfile = {
                                 diagnosticsFocusSection = DiagnosticsSection.STRATEGY
                                 diagnosticsFocusTrigger++
@@ -325,7 +280,16 @@ fun GoodTunnelApp(
                             },
                             onExportDiagnostics = viewModel::exportDiagnosticsReport,
                             onShowMessage = viewModel::showMessage,
-                            onClearLiveDns = viewModel::clearLiveDnsMonitor
+                            onClearLiveDns = viewModel::clearLiveDnsMonitor,
+                            onClearProbeResults = viewModel::clearProbeResults,
+                            onClearSpeedTestResult = viewModel::clearSpeedTestResult,
+                            onClearLeakTestResult = viewModel::clearLeakTestResult,
+                            onSelectSpeedTestProvider = viewModel::selectSpeedTestProvider,
+                            onSetDefaultSpeedTestProvider = viewModel::setDefaultSpeedTestProvider,
+                            onSelectSpeedTestServer = viewModel::selectSpeedTestServer,
+                            onRefreshSpeedTestServers = { viewModel.loadSpeedTestServers() },
+                            onSearchSpeedTestServers = { query -> viewModel.loadSpeedTestServers(searchQuery = query) },
+                            onAddBypassDomain = viewModel::addBypassDomain
                         )
                     }
 
@@ -351,7 +315,12 @@ fun GoodTunnelApp(
                             onDpiRoutingModeChange = viewModel::setDpiRoutingMode,
                             onApplyBankingGovPreset = viewModel::applyBankingGovBypassPreset,
                             onApplyGamesShoppingPreset = viewModel::applyGamesShoppingBypassPreset,
-                            onCheckForUpdates = { viewModel.checkForUpdates(manual = true) }
+                            onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
+                            onOpenWhatsNew = viewModel::openWhatsNewDialog,
+                            onUpdateSavedNetworkProfile = viewModel::updateSavedNetworkProfile,
+                            onRenameSavedNetwork = viewModel::renameSavedNetwork,
+                            onRemoveSavedNetwork = viewModel::removeSavedNetwork,
+                            onRefreshActiveNetwork = viewModel::refreshActiveNetworkInfo
                         )
                     }
                 }
@@ -372,6 +341,140 @@ fun GoodTunnelApp(
             onOpenManualUpdatePage = viewModel::openManualUpdatePage,
             onDismiss = viewModel::dismissUpdateDialog
         )
+    } else if (uiState.showWhatsNewDialog) {
+        WhatsNewSheet(
+            versionName = BuildConfig.VERSION_NAME,
+            onOpenDetailedChangelog = viewModel::openDetailedChangelogPage,
+            onDismiss = viewModel::dismissWhatsNewDialog
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WhatsNewSheet(
+    versionName: String,
+    onOpenDetailedChangelog: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val accentGreen = if (isDark) EmeraldConnectedBright else EmeraldConnected
+
+    val highlights = remember {
+        listOf(
+            "Yenilenen Arayüz & Widget" to "OLED uyumlu modern tasarım, akıcı alt gezinme çubuğu, kategorize Ayarlar ve yenilenmiş ana ekran widget'ı.",
+            "Gelişmiş Hız Testi" to "Cloudflare, Ookla ve LibreSpeed desteği, canlı ibreli hız göstergesi, aktif sunucu bilgisi ve şehir bazlı sunucu seçimi.",
+            "Akıllı Ağ Geçişi & Kayıtlı Ağlar" to "Wi-Fi adı ve mobil operatör tespiti, ağa özel profil görüntüleme, düzenleme ve otomatik geçiş.",
+            "Kararlılık & Kullanım İyileştirmeleri" to "Harici VPN çakışma düzeltmesi, tek dokunuşla test sonucu temizleme ve daha kararlı tünel deneyimi."
+        )
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = {
+            BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 20.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = accentGreen.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, accentGreen.copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = "v$versionName",
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = accentGreen
+                    )
+                }
+                Text(
+                    text = "Neler Yeni?",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            Text(
+                text = "GoodTunnel güncellendi. Bu sürümde öne çıkan yenilikler:",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                highlights.forEach { (title, description) ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 5.dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(accentGreen)
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = onOpenDetailedChangelog,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Detaylı bilgi için tıklayın ›",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Tamam")
+            }
+        }
     }
 }
 
@@ -725,5 +828,243 @@ internal object GoodTunnelIcons {
                 verticalLineTo(17.5f)
             }
         }.build()
+    }
+}
+
+@Composable
+private fun GoodTunnelTopBar(
+    activeTab: GoodTunnelTab,
+    selectedProfileName: String?,
+    vpnState: VpnState
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val connectedGreen = if (isDark) EmeraldConnectedBright else EmeraldConnected
+    val connectedBg = if (isDark) Color(0xFF122619) else Color(0xFFDCFCE7)
+
+    val titleText = when (activeTab) {
+        GoodTunnelTab.CONNECT -> "GoodTunnel"
+        GoodTunnelTab.PROFILES -> "Profiller"
+        GoodTunnelTab.DIAGNOSTICS -> "Tanılama"
+        GoodTunnelTab.SETTINGS -> "Ayarlar"
+    }
+    val subtitleText = if (activeTab == GoodTunnelTab.CONNECT) {
+        "Yerel DPI & Şifreli DNS"
+    } else {
+        selectedProfileName ?: "Profil seçilmedi"
+    }
+
+    val dotColor by animateColorAsState(
+        targetValue = when (vpnState) {
+            is VpnState.Connected -> connectedGreen
+            is VpnState.Connecting -> MaterialTheme.colorScheme.tertiary
+            is VpnState.Error -> MaterialTheme.colorScheme.error
+            VpnState.Disconnected -> MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = tween(260),
+        label = "topbar_dot"
+    )
+    val badgeBg by animateColorAsState(
+        targetValue = when (vpnState) {
+            is VpnState.Connected -> connectedBg
+            is VpnState.Connecting -> MaterialTheme.colorScheme.tertiaryContainer
+            is VpnState.Error -> MaterialTheme.colorScheme.errorContainer
+            VpnState.Disconnected -> MaterialTheme.colorScheme.surface
+        },
+        animationSpec = tween(260),
+        label = "topbar_badge_bg"
+    )
+    val badgeBorder by animateColorAsState(
+        targetValue = when (vpnState) {
+            is VpnState.Connected -> connectedGreen
+            is VpnState.Connecting -> MaterialTheme.colorScheme.tertiary
+            is VpnState.Error -> MaterialTheme.colorScheme.error
+            VpnState.Disconnected -> MaterialTheme.colorScheme.outlineVariant
+        },
+        animationSpec = tween(260),
+        label = "topbar_badge_border"
+    )
+    val badgeLabel = when (vpnState) {
+        is VpnState.Connected -> "ŞİFRELİ"
+        is VpnState.Connecting -> "BAĞLANIYOR"
+        is VpnState.Error -> "HATA"
+        VpnState.Disconnected -> "HAZIR"
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            AnimatedContent(
+                targetState = titleText,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                label = "topbar_title"
+            ) { title ->
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = subtitleText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Spacer(modifier = Modifier.width(12.dp))
+
+        Surface(
+            shape = CircleShape,
+            color = badgeBg,
+            border = BorderStroke(1.dp, badgeBorder)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    modifier = Modifier.size(8.dp),
+                    shape = CircleShape,
+                    color = dotColor
+                ) {}
+                Text(
+                    text = badgeLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (vpnState is VpnState.Connected) connectedGreen else MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingPillNavBar(
+    activeTab: GoodTunnelTab,
+    onTabSelected: (GoodTunnelTab) -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            shadowElevation = 8.dp
+        ) {
+            Row(
+                modifier = Modifier
+                    .padding(6.dp)
+                    .animateContentSize(
+                        animationSpec = spring(
+                            dampingRatio = 0.78f,
+                            stiffness = Spring.StiffnessMediumLow
+                        )
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GoodTunnelTab.entries.forEach { tab ->
+                    val selected = tab == activeTab
+                    val pillBg by animateColorAsState(
+                        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                        animationSpec = spring(
+                            dampingRatio = 0.82f,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "pill_bg_${tab.name}"
+                    )
+                    val contentColor by animateColorAsState(
+                        targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = tween(180),
+                        label = "pill_fg_${tab.name}"
+                    )
+                    val itemScale by animateFloatAsState(
+                        targetValue = if (selected) 1.0f else 0.94f,
+                        animationSpec = spring(
+                            dampingRatio = 0.72f,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "pill_scale_${tab.name}"
+                    )
+                    val interactionSource = remember { MutableInteractionSource() }
+
+                    Row(
+                        modifier = Modifier
+                            .graphicsLayer {
+                                scaleX = itemScale
+                                scaleY = itemScale
+                            }
+                            .clip(CircleShape)
+                            .background(pillBg)
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null
+                            ) { onTabSelected(tab) }
+                            .padding(
+                                horizontal = if (selected) 16.dp else 14.dp,
+                                vertical = 10.dp
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = when (tab) {
+                                GoodTunnelTab.CONNECT -> GoodTunnelIcons.Shield
+                                GoodTunnelTab.PROFILES -> GoodTunnelIcons.Layers
+                                GoodTunnelTab.DIAGNOSTICS -> GoodTunnelIcons.ActivityPulse
+                                GoodTunnelTab.SETTINGS -> GoodTunnelIcons.Sliders
+                            },
+                            contentDescription = tab.label,
+                            tint = contentColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        AnimatedVisibility(
+                            visible = selected,
+                            enter = expandHorizontally(
+                                animationSpec = spring(
+                                    dampingRatio = 0.78f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            ) + fadeIn(tween(180)),
+                            exit = shrinkHorizontally(
+                                animationSpec = spring(
+                                    dampingRatio = 0.82f,
+                                    stiffness = Spring.StiffnessMedium
+                                )
+                            ) + fadeOut(tween(120))
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = contentColor,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

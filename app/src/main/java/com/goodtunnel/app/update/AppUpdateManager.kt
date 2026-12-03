@@ -376,6 +376,8 @@ class AppUpdateManager(private val context: Context) {
             "https://api.github.com/repos/ulgenzade/GoodTunnel/releases/latest"
         const val GITHUB_RELEASES_WEB_URL =
             "https://github.com/ulgenzade/GoodTunnel/releases"
+        const val GITHUB_CHANGELOG_WEB_URL =
+            "https://github.com/ulgenzade/GoodTunnel/blob/main/CHANGELOG.md"
 
         private const val MAX_API_RESPONSE_BYTES = 1_048_576L
         private const val MAX_APK_SIZE_BYTES = 104_857_600L

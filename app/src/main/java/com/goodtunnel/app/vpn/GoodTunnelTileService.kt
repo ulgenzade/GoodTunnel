@@ -9,6 +9,7 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import androidx.annotation.RequiresApi
 import com.goodtunnel.app.MainActivity
+import com.goodtunnel.app.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -95,7 +96,7 @@ class GoodTunnelTileService : TileService() {
     private fun updateTile(state: VpnState) {
         val tile = qsTile ?: return
         tile.label = "GoodTunnel"
-        tile.icon = Icon.createWithResource(this, android.R.drawable.ic_lock_lock)
+        tile.icon = Icon.createWithResource(this, R.drawable.ic_stat_goodtunnel)
 
         when (state) {
             is VpnState.Connected -> {

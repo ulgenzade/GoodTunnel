@@ -2,6 +2,7 @@ package com.goodtunnel.app
 
 import com.goodtunnel.app.profile.DnsConfig
 import com.goodtunnel.app.profile.DpiProfile
+import com.goodtunnel.app.profile.ProfilePreferencesSnapshot
 import com.goodtunnel.app.profile.ProfileRepository
 import com.goodtunnel.app.profile.UdpConfig
 import com.goodtunnel.app.profile.VerificationEntry
@@ -11,6 +12,7 @@ import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -92,5 +94,48 @@ class ProfileSerializationTest {
         assertFalse(key1.contains("EvInternetim", ignoreCase = true))
         assertFalse(key1.contains("Gizli", ignoreCase = true))
         assertTrue(Regex("^wifi-[0-9a-f]{16}$").matches(key1))
+    }
+
+    @Test
+    fun sanitizeWifiSsid_stripsQuotesAndRejectsUnknownPlaceholders() {
+        assertEquals("Ev_WiFi_5G", ProfileRepository.sanitizeWifiSsid("\"Ev_WiFi_5G\""))
+        assertEquals("Ofis Net", ProfileRepository.sanitizeWifiSsid("  \"Ofis Net\"  "))
+        assertNull(ProfileRepository.sanitizeWifiSsid("<unknown ssid>"))
+        assertNull(ProfileRepository.sanitizeWifiSsid("\"<unknown ssid>\""))
+        assertNull(ProfileRepository.sanitizeWifiSsid("0x"))
+        assertNull(ProfileRepository.sanitizeWifiSsid("   "))
+        assertNull(ProfileRepository.sanitizeWifiSsid(null))
+        assertEquals(32, ProfileRepository.sanitizeWifiSsid("\"" + "A".repeat(48) + "\"")?.length)
+    }
+
+    @Test
+    fun formatCellularNetworkLabel_formatsOperatorNameAndFallsBack() {
+        assertEquals("Mobil Ağ (Türk Telekom)", ProfileRepository.formatCellularNetworkLabel("Türk Telekom"))
+        assertEquals("Mobil Ağ (Turkcell)", ProfileRepository.formatCellularNetworkLabel("  Turkcell "))
+        assertEquals("Mobil Veri", ProfileRepository.formatCellularNetworkLabel(null))
+        assertEquals("Mobil Veri", ProfileRepository.formatCellularNetworkLabel("   "))
+    }
+
+    @Test
+    fun isGenericNetworkLabel_detectsGenericVsCustomLabels() {
+        assertTrue(ProfileRepository.isGenericNetworkLabel(null))
+        assertTrue(ProfileRepository.isGenericNetworkLabel(""))
+        assertTrue(ProfileRepository.isGenericNetworkLabel("Wi-Fi Ağı"))
+        assertTrue(ProfileRepository.isGenericNetworkLabel("Mobil Veri"))
+        assertTrue(ProfileRepository.isGenericNetworkLabel("Kayıtlı Ağ #2"))
+        assertFalse(ProfileRepository.isGenericNetworkLabel("Ev_WiFi_5G"))
+        assertFalse(ProfileRepository.isGenericNetworkLabel("Mobil Ağ (Turkcell)"))
+    }
+
+    @Test
+    fun preferencesSnapshot_defaultsLastSeenChangelogVersionAndRoundTrips() {
+        val legacyJson = """{"selectedProfileId":"tr-genel-1"}"""
+        val decodedLegacy = json.decodeFromString<ProfilePreferencesSnapshot>(legacyJson)
+        assertEquals("", decodedLegacy.lastSeenChangelogVersion)
+
+        val updated = decodedLegacy.copy(lastSeenChangelogVersion = "2.0.0")
+        val encoded = json.encodeToString(updated)
+        val roundTripped = json.decodeFromString<ProfilePreferencesSnapshot>(encoded)
+        assertEquals("2.0.0", roundTripped.lastSeenChangelogVersion)
     }
 }

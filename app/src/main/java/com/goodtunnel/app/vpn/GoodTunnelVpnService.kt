@@ -181,14 +181,27 @@ class GoodTunnelVpnService : VpnService() {
             return@withLock
         }
 
-        if (isRunning.get() || activeServiceInstance != null) {
+        val wasOurVpnRunning = isRunning.get() || activeServiceInstance != null || tunInterface != null
+        if (wasOurVpnRunning) {
             stopVpnLocked(reason = "Yeni profil ile yeniden başlatılıyor", emitDisconnected = false)
         }
         activeServiceInstance = this@GoodTunnelVpnService
 
         updateVpnState(VpnState.Connecting)
 
-        if (isExternalVpnActive()) {
+        val recentlyStoppedOurVpn = wasOurVpnRunning ||
+            (System.currentTimeMillis() - lastOurDisconnectAtMs) < 1_500L
+        if (isExternalVpnActive() && recentlyStoppedOurVpn) {
+            var attempts = 0
+            while (isExternalVpnActive() && attempts < 12) {
+                delay(80L)
+                attempts++
+            }
+        }
+
+        val externalVpnDetected = isExternalVpnActive() &&
+            (VpnService.prepare(this) != null || (System.currentTimeMillis() - lastOurDisconnectAtMs) >= 1_500L)
+        if (externalVpnDetected) {
             VpnStateHolder.setAnotherVpnActive(true)
             val errMsg = getString(R.string.vpn_error_another_vpn_active)
             VpnStateHolder.logEvent(
@@ -392,6 +405,7 @@ class GoodTunnelVpnService : VpnService() {
 
     private fun stopVpnLocked(reason: String, emitDisconnected: Boolean) {
         val wasRunning = isRunning.getAndSet(false)
+        lastOurDisconnectAtMs = System.currentTimeMillis()
         statsJob?.cancel()
         statsJob = null
         roamingJob?.cancel()
@@ -684,23 +698,8 @@ class GoodTunnelVpnService : VpnService() {
         }
     }
 
-    private fun computeNetworkHash(cm: ConnectivityManager, network: Network): String {
-        val caps = cm.getNetworkCapabilities(network)
-            ?: return profileRepository.getCurrentNetworkKeyHash()
-        val transport = when {
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
-            else -> "other"
-        }
-        val linkProps = cm.getLinkProperties(network)
-        val interfaceHint = linkProps?.interfaceName ?: "default"
-        val dnsHint = linkProps?.dnsServers?.firstOrNull()?.hostAddress ?: "none"
-        return ProfileRepository.computeNetworkKey(
-            transport,
-            "$interfaceHint|$dnsHint|${network.networkHandle}"
-        )
-    }
+    private fun computeNetworkHash(cm: ConnectivityManager, network: Network): String =
+        profileRepository.getCurrentPhysicalNetworkSnapshot().keyHash
 
     private fun registerNetworkWatcher() {
         unregisterNetworkWatcher()
@@ -777,6 +776,7 @@ class GoodTunnelVpnService : VpnService() {
     }
 
     private fun closeTunnelResources() {
+        lastOurDisconnectAtMs = System.currentTimeMillis()
         statsJob?.cancel()
         statsJob = null
         runCatching { NativeEngineBridge.setDohPort(0) }
@@ -834,7 +834,7 @@ class GoodTunnelVpnService : VpnService() {
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(contentPendingIntent)
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setSmallIcon(R.drawable.ic_stat_goodtunnel)
             .setOngoing(true)
             .addAction(
                 Notification.Action.Builder(
@@ -894,6 +894,9 @@ class GoodTunnelVpnService : VpnService() {
 
         @Volatile
         private var activeServiceInstance: GoodTunnelVpnService? = null
+
+        @Volatile
+        private var lastOurDisconnectAtMs: Long = 0L
 
         fun start(
             context: Context,
