@@ -1,0 +1,262 @@
+package com.goodtunnel.app
+
+import com.goodtunnel.app.adblock.AdBlockCategory
+import com.goodtunnel.app.adblock.AdBlockEngine
+import com.goodtunnel.app.adblock.AdBlockFilterPresets
+import com.goodtunnel.app.adblock.AdBlockProtectionLevel
+import com.goodtunnel.app.adblock.AdBlockRuleParser
+import com.goodtunnel.app.dns.DohPreset
+import com.goodtunnel.app.dns.DohResolver
+import com.goodtunnel.app.dns.LocalDohProxy
+import com.goodtunnel.app.profile.ProfilePreferencesSnapshot
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AdBlockAndDnsTest {
+
+    @After
+    fun tearDown() {
+        AdBlockEngine.applyInMemoryForTest(enabled = false)
+    }
+
+    @Test
+    fun dohPresetIncludesGoogleAndExtendedProviders() {
+        assertEquals(DohPreset.GOOGLE, DohPreset.fromId("google"))
+        assertEquals("https://8.8.8.8/dns-query", DohPreset.GOOGLE.dohUrl)
+        assertEquals(DohPreset.CUSTOM, DohPreset.fromId("custom"))
+        assertTrue(DohPreset.entries.size >= 11)
+        assertEquals(DohPreset.CLOUDFLARE, DohPreset.fromId("bilinmeyen-preset"))
+    }
+
+    @Test
+    fun validateCustomDohUrlAcceptsHttpsAndRejectsInsecureOrLoopback() {
+        val valid = DohResolver.validateCustomDohUrl("  https://dns.ornek.com/dns-query  ")
+        assertTrue(valid.isSuccess)
+        assertEquals("https://dns.ornek.com/dns-query", valid.getOrNull())
+
+        assertTrue(DohResolver.validateCustomDohUrl("").isFailure)
+        assertTrue(DohResolver.validateCustomDohUrl("http://dns.google/dns-query").isFailure)
+        assertTrue(DohResolver.validateCustomDohUrl("https://localhost/dns-query").isFailure)
+        assertTrue(DohResolver.validateCustomDohUrl("https://127.0.0.1/dns-query").isFailure)
+        assertTrue(DohResolver.validateCustomDohUrl("https://192.168.1.1/dns-query").isFailure)
+        assertTrue(DohResolver.validateCustomDohUrl("https://10.0.0.1/dns-query").isFailure)
+        assertTrue(DohResolver.validateCustomDohUrl("https://172.16.0.1/dns-query").isFailure)
+        assertTrue(DohResolver.validateCustomDohUrl("https://169.254.169.254/dns-query").isFailure)
+        assertTrue(DohResolver.validateCustomDohUrl("https://router.local/dns-query").isFailure)
+        assertTrue(DohResolver.validateCustomDohUrl("https://dns.google/dns-query\nbad").isFailure)
+
+        assertTrue(DohPreset.CLOUDFLARE.isNumericIpEndpoint)
+        assertFalse(DohPreset.CLOUDFLARE.isAdFilteringServer)
+        assertTrue(DohPreset.ADGUARD.isAdFilteringServer)
+        assertFalse(DohPreset.MULLVAD.isNumericIpEndpoint)
+    }
+
+    @Test
+    fun validateBootstrapIpAcceptsEmptyIpv4AndIpv6AndRejectsInvalid() {
+        assertEquals("", DohResolver.validateBootstrapIp("  ").getOrNull())
+        assertEquals("8.8.8.8", DohResolver.validateBootstrapIp("8.8.8.8").getOrNull())
+        assertEquals("2001:4860:4860::8888", DohResolver.validateBootstrapIp("2001:4860:4860::8888").getOrNull())
+        assertTrue(DohResolver.validateBootstrapIp("not-an-ip").isFailure)
+        assertTrue(DohResolver.validateBootstrapIp("999.999.1.1").isFailure)
+    }
+
+    @Test
+    fun adBlockRuleParserParsesHostsAdblockWildcardAndIgnoresPathsAndComments() {
+        val sampleLines = sequenceOf(
+            "# Yorum satırı",
+            "! AdGuard başlığı",
+            "[Adblock Plus 2.0]",
+            "0.0.0.0 ads.example.com # satır içi yorum",
+            "127.0.0.1 localhost",
+            "127.0.0.1 tracker.example.net",
+            "||telemetry.sample.org^",
+            "||banner.sample.org^${'$'}important",
+            "||thirdparty.sample.org^${'$'}third-party",
+            "||site.com^${'$'}script,domain=news.com", // siteye özel modifier -> DNS aşamasında atlanmalı
+            "||site.com/ads/banner.js", // path içerdiği için DNS motorunda atlanmalı
+            "@@||safe.telemetry.sample.org^",
+            "*.popup.badsite.com",
+            "plain.analytics.test"
+        )
+
+        val parsed = AdBlockRuleParser.parse(sampleLines)
+        assertTrue("ads.example.com" in parsed.blockedDomains)
+        assertTrue("tracker.example.net" in parsed.blockedDomains)
+        assertTrue("telemetry.sample.org" in parsed.blockedDomains)
+        assertTrue("banner.sample.org" in parsed.blockedDomains)
+        assertTrue("thirdparty.sample.org" in parsed.blockedDomains)
+        assertTrue("popup.badsite.com" in parsed.blockedDomains)
+        assertTrue("plain.analytics.test" in parsed.blockedDomains)
+        assertFalse("localhost" in parsed.blockedDomains)
+        assertFalse("site.com" in parsed.blockedDomains)
+        assertTrue("safe.telemetry.sample.org" in parsed.exceptionDomains)
+    }
+
+    @Test
+    fun adBlockEngineRespectsSubdomainsExceptionsWhitelistAndToggle() {
+        AdBlockEngine.applyInMemoryForTest(
+            enabled = true,
+            blockedDomains = setOf("doubleclick.net", "ads.example.com"),
+            exceptionDomains = setOf("allow.ads.example.com"),
+            userWhitelist = setOf("whitelist.doubleclick.net"),
+            userBlacklist = setOf("custom-ad.ornek.com")
+        )
+
+        assertTrue(AdBlockEngine.shouldBlock("doubleclick.net"))
+        assertTrue(AdBlockEngine.shouldBlock("pubads.g.doubleclick.net"))
+        assertFalse(AdBlockEngine.shouldBlock("whitelist.doubleclick.net"))
+        assertFalse(AdBlockEngine.shouldBlock("allow.ads.example.com"))
+        assertTrue(AdBlockEngine.shouldBlock("sub.custom-ad.ornek.com"))
+        assertFalse(AdBlockEngine.shouldBlock("wikipedia.org"))
+
+        // Devre dışı bırakıldığında hiçbir alan adını engellemez
+        AdBlockEngine.applyInMemoryForTest(
+            enabled = false,
+            blockedDomains = setOf("doubleclick.net")
+        )
+        assertFalse(AdBlockEngine.shouldBlock("doubleclick.net"))
+    }
+
+    @Test
+    fun localDohProxyBuildsValidNullIpAndNxdomainResponses() {
+        val aQuery = DohResolver.buildDnsQuery("ads.example.com", recordType = 1)
+        val aReply = LocalDohProxy.buildBlockedDnsResponse(aQuery)
+        assertNotNull(aReply)
+        requireNotNull(aReply)
+        // Transaction ID korunmalı
+        assertEquals(aQuery[0], aReply[0])
+        assertEquals(aQuery[1], aReply[1])
+        // QR = 1, RCODE = 0
+        assertEquals(0x80, aReply[2].toInt() and 0x80)
+        assertEquals(0, aReply[3].toInt() and 0x0F)
+        // ANCOUNT = 1 ve son 4 bayt 0.0.0.0
+        val anCountA = ((aReply[6].toInt() and 0xFF) shl 8) or (aReply[7].toInt() and 0xFF)
+        assertEquals(1, anCountA)
+        assertArrayEquals(byteArrayOf(0, 0, 0, 0), aReply.copyOfRange(aReply.size - 4, aReply.size))
+
+        val aaaaQuery = DohResolver.buildDnsQuery("ads.example.com", recordType = 28)
+        val aaaaReply = LocalDohProxy.buildBlockedDnsResponse(aaaaQuery)
+        assertNotNull(aaaaReply)
+        requireNotNull(aaaaReply)
+        assertArrayEquals(ByteArray(16), aaaaReply.copyOfRange(aaaaReply.size - 16, aaaaReply.size))
+
+        val txtQuery = DohResolver.buildDnsQuery("ads.example.com", recordType = 16)
+        val txtReply = LocalDohProxy.buildBlockedDnsResponse(txtQuery)
+        assertNotNull(txtReply)
+        requireNotNull(txtReply)
+        // RCODE = 3 (NXDOMAIN), ANCOUNT = 0
+        assertEquals(3, txtReply[3].toInt() and 0x0F)
+        assertEquals(0, txtReply[7].toInt() and 0xFF)
+
+        assertNull(LocalDohProxy.buildBlockedDnsResponse(byteArrayOf(1, 2, 3)))
+    }
+
+    @Test
+    fun profilePreferencesSnapshotIsBackwardCompatibleWithOlderJson() {
+        val legacyJson = """
+            {
+              "selectedProfileId": "tr-genel-1",
+              "selectedDnsPresetId": "cloudflare",
+              "autoStartOnBoot": true
+            }
+        """.trimIndent()
+
+        val json = Json { ignoreUnknownKeys = true }
+        val decoded = json.decodeFromString<ProfilePreferencesSnapshot>(legacyJson)
+        assertEquals("tr-genel-1", decoded.selectedProfileId)
+        assertEquals("cloudflare", decoded.selectedDnsPresetId)
+        assertTrue(decoded.autoStartOnBoot)
+        assertEquals("", decoded.customDohUrl)
+        assertEquals("", decoded.customDohBootstrapIp)
+        assertFalse(decoded.adBlockEnabled)
+        assertTrue(decoded.adBlockAutoUpdate)
+        assertTrue(decoded.customAdBlockLists.isEmpty())
+        assertEquals(AdBlockFilterPresets.DEFAULT_ENABLED_IDS, decoded.enabledAdBlockListIds)
+    }
+
+    @Test
+    fun adBlockPresetsCoverBuiltInAdGuardUblockEasyListAndMigrationWorks() {
+        val categories = AdBlockFilterPresets.ALL.map { it.category }.toSet()
+        assertTrue(AdBlockCategory.BUILT_IN in categories)
+        assertTrue(AdBlockCategory.ADGUARD in categories)
+        assertTrue(AdBlockCategory.UBLOCK in categories)
+        assertTrue(AdBlockCategory.EASYLIST in categories)
+
+        // 5 yerleşik modül + 8 resmi uzak liste
+        assertEquals(5, AdBlockFilterPresets.BUILT_IN_MODULES.size)
+        assertNotNull(AdBlockFilterPresets.findById("adguard_dns"))
+        assertNotNull(AdBlockFilterPresets.findById("adguard_turkish"))
+        assertNotNull(AdBlockFilterPresets.findById("ublock_filters"))
+        assertNotNull(AdBlockFilterPresets.findById("easylist"))
+        assertNotNull(AdBlockFilterPresets.findById("easyprivacy"))
+        assertTrue(AdBlockFilterPresets.builtInDomainsFor("core_mobile_ads").isNotEmpty())
+
+        val migrated = AdBlockFilterPresets.migrateLegacyEnabledIds(listOf("core", "turkish_ads", "oisd_small"))
+        assertTrue("core_mobile_ads" in migrated)
+        assertTrue("core_telemetry" in migrated)
+        assertTrue("adguard_turkish" in migrated)
+        assertFalse("oisd_small" in migrated)
+
+        assertTrue(AdBlockEngine.validateCustomListUrl("https://raw.githubusercontent.com/user/repo/main/hosts.txt").isSuccess)
+        assertTrue(AdBlockEngine.validateCustomListUrl("http://example.com/hosts.txt").isFailure)
+        assertTrue(AdBlockEngine.validateCustomListUrl("https://127.0.0.1/hosts.txt").isFailure)
+        assertTrue(AdBlockEngine.validateCustomListUrl("https://192.168.0.1/hosts.txt").isFailure)
+        assertTrue(AdBlockEngine.validateCustomListUrl("https://10.0.0.5/hosts.txt").isFailure)
+        assertTrue(AdBlockEngine.validateCustomListUrl("https://169.254.169.254/latest").isFailure)
+
+        assertTrue(AdBlockEngine.isSafeListId("adguard_dns"))
+        assertTrue(AdBlockEngine.isSafeListId("custom-123456"))
+        assertFalse(AdBlockEngine.isSafeListId("../secret"))
+        assertFalse(AdBlockEngine.isSafeListId("a/b"))
+        assertFalse(AdBlockEngine.isSafeListId(""))
+
+        assertEquals(AdBlockProtectionLevel.LIGHT, AdBlockProtectionLevel.match(AdBlockProtectionLevel.LIGHT.listIds))
+        assertEquals(AdBlockProtectionLevel.BALANCED, AdBlockProtectionLevel.match(AdBlockProtectionLevel.BALANCED.listIds))
+        assertEquals(AdBlockProtectionLevel.MAX, AdBlockProtectionLevel.match(AdBlockProtectionLevel.MAX.listIds))
+
+        AdBlockEngine.resetBlockedCount()
+        AdBlockEngine.recordDnsQuery()
+        AdBlockEngine.recordDnsQuery()
+        AdBlockEngine.recordBlocked("ads.ornek.com")
+        assertTrue(AdBlockEngine.recentBlocked.value.any { it.domain == "ads.ornek.com" })
+        assertEquals(50, AdBlockEngine.stats.value.blockRatePercent)
+        assertTrue(AdBlockEngine.stats.value.topBlockedDomains.any { it.domain == "ads.ornek.com" && it.count >= 1L })
+    }
+
+    @Test
+    fun adBlockPauseAndExplainWorkCorrectly() {
+        AdBlockEngine.applyInMemoryForTest(
+            enabled = true,
+            blockedDomains = setOf("doubleclick.net"),
+            userWhitelist = setOf("allowed.doubleclick.net"),
+            userBlacklist = setOf("myblocked.test")
+        )
+
+        assertTrue(AdBlockEngine.shouldBlock("ads.doubleclick.net"))
+        assertFalse(AdBlockEngine.shouldBlock("allowed.doubleclick.net"))
+
+        val blockedExplain = AdBlockEngine.explainDomain("myblocked.test")
+        assertTrue(blockedExplain.blocked)
+        assertTrue(blockedExplain.sourceName.contains("Özel Engelleme"))
+
+        val allowedExplain = AdBlockEngine.explainDomain("allowed.doubleclick.net")
+        assertFalse(allowedExplain.blocked)
+        assertTrue(allowedExplain.sourceName.contains("İzin Verilenler"))
+
+        AdBlockEngine.pauseForMinutes(5)
+        assertTrue(AdBlockEngine.isPaused())
+        assertFalse(AdBlockEngine.shouldBlock("ads.doubleclick.net"))
+
+        AdBlockEngine.resumeNow()
+        assertFalse(AdBlockEngine.isPaused())
+        assertTrue(AdBlockEngine.shouldBlock("ads.doubleclick.net"))
+    }
+}

@@ -5,6 +5,7 @@ import java.io.DataOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.URI
 import java.net.URL
 import java.nio.ByteBuffer
 import kotlinx.coroutines.Dispatchers
@@ -17,7 +18,10 @@ enum class DohPreset(
     val dotHost: String,
     val primaryIpv4: String,
     val secondaryIpv4: String,
-    val primaryIpv6: String
+    val primaryIpv6: String,
+    val description: String = "",
+    val isNumericIpEndpoint: Boolean = true,
+    val isAdFilteringServer: Boolean = false
 ) {
     CLOUDFLARE(
         id = "cloudflare",
@@ -26,7 +30,22 @@ enum class DohPreset(
         dotHost = "1dot1dot1dot1.cloudflare-dns.com",
         primaryIpv4 = "1.1.1.1",
         secondaryIpv4 = "1.0.0.1",
-        primaryIpv6 = "2606:4700:4700::1111"
+        primaryIpv6 = "2606:4700:4700::1111",
+        description = "Hızlı ve gizlilik odaklı",
+        isNumericIpEndpoint = true,
+        isAdFilteringServer = false
+    ),
+    GOOGLE(
+        id = "google",
+        displayName = "Google DNS (8.8.8.8)",
+        dohUrl = "https://8.8.8.8/dns-query",
+        dotHost = "dns.google",
+        primaryIpv4 = "8.8.8.8",
+        secondaryIpv4 = "8.8.4.4",
+        primaryIpv6 = "2001:4860:4860::8888",
+        description = "Yüksek erişilebilirlik, küresel ağ",
+        isNumericIpEndpoint = true,
+        isAdFilteringServer = false
     ),
     QUAD9(
         id = "quad9",
@@ -35,16 +54,82 @@ enum class DohPreset(
         dotHost = "dns.quad9.net",
         primaryIpv4 = "9.9.9.9",
         secondaryIpv4 = "149.112.112.112",
-        primaryIpv6 = "2620:fe::fe"
+        primaryIpv6 = "2620:fe::fe",
+        description = "Zararlı yazılım korumalı",
+        isNumericIpEndpoint = true,
+        isAdFilteringServer = false
     ),
     ADGUARD(
         id = "adguard",
-        displayName = "AdGuard DNS (Reklam/İzleyici Filtreli)",
+        displayName = "AdGuard DNS (Reklam Filtreli)",
         dohUrl = "https://94.140.14.14/dns-query",
         dotHost = "dns.adguard-dns.com",
         primaryIpv4 = "94.140.14.14",
         secondaryIpv4 = "94.140.15.15",
-        primaryIpv6 = "2a10:50c0::ad1:ff"
+        primaryIpv6 = "2a10:50c0::ad1:ff",
+        description = "Sunucu taraflı reklam ve izleyici engelleme",
+        isNumericIpEndpoint = true,
+        isAdFilteringServer = true
+    ),
+    ADGUARD_UNFILTERED(
+        id = "adguard_unfiltered",
+        displayName = "AdGuard DNS (Filtresiz)",
+        dohUrl = "https://94.140.14.140/dns-query",
+        dotHost = "unfiltered.adguard-dns.com",
+        primaryIpv4 = "94.140.14.140",
+        secondaryIpv4 = "94.140.14.141",
+        primaryIpv6 = "2a10:50c0::1:ff",
+        description = "Kayıt tutmayan filtresiz DNS",
+        isNumericIpEndpoint = true,
+        isAdFilteringServer = false
+    ),
+    MULLVAD(
+        id = "mullvad",
+        displayName = "Mullvad DNS (Reklam Filtreli)",
+        dohUrl = "https://adblock.dns.mullvad.net/dns-query",
+        dotHost = "adblock.dns.mullvad.net",
+        primaryIpv4 = "194.242.2.3",
+        secondaryIpv4 = "194.242.2.2",
+        primaryIpv6 = "2a07:e340::3",
+        description = "Sıkı gizlilik ve reklam filtresi",
+        isNumericIpEndpoint = false,
+        isAdFilteringServer = true
+    ),
+    CONTROLD(
+        id = "controld",
+        displayName = "Control D (Filtresiz)",
+        dohUrl = "https://freedns.controld.com/p0",
+        dotHost = "p0.freedns.controld.com",
+        primaryIpv4 = "76.76.2.0",
+        secondaryIpv4 = "76.76.10.0",
+        primaryIpv6 = "2606:1a40::",
+        description = "Hızlı, filtresiz genel DoH",
+        isNumericIpEndpoint = false,
+        isAdFilteringServer = false
+    ),
+    OPENDNS(
+        id = "opendns",
+        displayName = "OpenDNS (Cisco)",
+        dohUrl = "https://doh.opendns.com/dns-query",
+        dotHost = "dns.opendns.com",
+        primaryIpv4 = "208.67.222.222",
+        secondaryIpv4 = "208.67.220.220",
+        primaryIpv6 = "2620:119:35::35",
+        description = "Cisco güvenli DNS",
+        isNumericIpEndpoint = false,
+        isAdFilteringServer = false
+    ),
+    CLEANBROWSING(
+        id = "cleanbrowsing",
+        displayName = "CleanBrowsing (Güvenlik)",
+        dohUrl = "https://doh.cleanbrowsing.org/doh/security-filter/",
+        dotHost = "security-filter-dns.cleanbrowsing.org",
+        primaryIpv4 = "185.228.168.9",
+        secondaryIpv4 = "185.228.169.9",
+        primaryIpv6 = "2a0d:2a00:1::2",
+        description = "Phishing ve zararlı site filtresi",
+        isNumericIpEndpoint = false,
+        isAdFilteringServer = false
     ),
     YANDEX(
         id = "yandex",
@@ -53,7 +138,22 @@ enum class DohPreset(
         dotHost = "common.dot.dns.yandex.net",
         primaryIpv4 = "77.88.8.8",
         secondaryIpv4 = "77.88.8.1",
-        primaryIpv6 = "2a02:6b8::feed:0ff"
+        primaryIpv6 = "2a02:6b8::feed:0ff",
+        description = "Düşük gecikmeli alternatif",
+        isNumericIpEndpoint = true,
+        isAdFilteringServer = false
+    ),
+    CUSTOM(
+        id = "custom",
+        displayName = "Özel DNS (Elle DoH)",
+        dohUrl = "",
+        dotHost = "",
+        primaryIpv4 = "1.1.1.1",
+        secondaryIpv4 = "8.8.8.8",
+        primaryIpv6 = "",
+        description = "Kendi HTTPS DoH adresinizi girin",
+        isNumericIpEndpoint = false,
+        isAdFilteringServer = false
     );
 
     companion object {
@@ -67,23 +167,131 @@ object DohResolver {
     private const val DNS_TYPE_A = 1
     private const val DNS_TYPE_AAAA = 28
     private const val MAX_DOH_RESPONSE_BYTES = 65536
+    private const val MAX_CUSTOM_DOH_URL_LENGTH = 256
+    private val IPV4_LITERAL_REGEX = Regex("^((25[0-5]|2[0-4]\\d|[01]?\\d\\d?)\\.){3}(25[0-5]|2[0-4]\\d|[01]?\\d\\d?)$")
+    private val IPV6_CHARS_REGEX = Regex("^[0-9a-fA-F:]+$")
 
     /**
-     * Ham RFC 1035 DNS sorgusunu doğrudan sayısal IP tabanlı DoH uç noktasına gönderir.
-     * Sayısal IP kullanımı bootstrap aşamasında sistem UDP:53 DNS sızıntısını önler.
+     * Verilen host adının yerel loopback, özel LAN (RFC1918/CGNAT) veya link-local adresi
+     * olup olmadığını DNS sorgusu yapmadan kontrol eder (SSRF koruması).
+     */
+    fun isBlockedPrivateOrLocalHost(rawHost: String): Boolean {
+        val host = rawHost.trim().trim('[', ']').trimEnd('.').lowercase()
+        if (host.isEmpty()) return true
+        if (host == "localhost" ||
+            host.endsWith(".localhost") ||
+            host.endsWith(".local") ||
+            host.endsWith(".internal") ||
+            host == "0.0.0.0" ||
+            host == "::" ||
+            host == "::1" ||
+            host == "0:0:0:0:0:0:0:1"
+        ) {
+            return true
+        }
+        if (IPV4_LITERAL_REGEX.matches(host)) {
+            val parts = host.split('.').mapNotNull { it.toIntOrNull() }
+            if (parts.size != 4) return true
+            val b0 = parts[0]
+            val b1 = parts[1]
+            return b0 == 0 ||
+                b0 == 10 ||
+                b0 == 127 ||
+                (b0 == 169 && b1 == 254) ||
+                (b0 == 172 && b1 in 16..31) ||
+                (b0 == 192 && b1 == 168) ||
+                (b0 == 100 && b1 in 64..127)
+        }
+        if (host.contains(':')) {
+            val bare = host.substringBefore('%')
+            if (bare.startsWith("fc") ||
+                bare.startsWith("fd") ||
+                bare.startsWith("fe80") ||
+                bare.startsWith("::ffff:127.") ||
+                bare.startsWith("::ffff:10.") ||
+                bare.startsWith("::ffff:192.168.") ||
+                bare.startsWith("::ffff:169.254.")
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Kullanıcının elle girdiği DoH URL'sini güvenlik kurallarına göre doğrular.
+     * Yalnızca `https://` şemasına sahip, kontrol karakteri/boşluk içermeyen ve yerel/LAN olmayan
+     * adresler kabul edilir.
+     */
+    fun validateCustomDohUrl(rawUrl: String): Result<String> = runCatching {
+        val trimmed = rawUrl.trim()
+        require(trimmed.isNotEmpty()) { "DoH URL adresi boş olamaz." }
+        require(trimmed.length <= MAX_CUSTOM_DOH_URL_LENGTH) {
+            "DoH URL adresi en fazla $MAX_CUSTOM_DOH_URL_LENGTH karakter olabilir."
+        }
+        require(trimmed.none { it.isWhitespace() || it.code < 0x20 || it.code == 0x7F }) {
+            "DoH URL adresi boşluk veya geçersiz kontrol karakteri içeremez."
+        }
+        require(trimmed.startsWith("https://", ignoreCase = true)) {
+            "Güvenlik için yalnızca HTTPS (https://...) DoH adresleri kabul edilir."
+        }
+
+        val uri = URI(trimmed)
+        require(uri.scheme.equals("https", ignoreCase = true)) {
+            "Yalnızca HTTPS protokolü desteklenir."
+        }
+        val host = uri.host?.trim()?.lowercase().orEmpty()
+        require(host.isNotEmpty()) { "Geçerli bir alan adı veya IP adresi belirtin." }
+        require(!isBlockedPrivateOrLocalHost(host)) {
+            "Yerel veya özel ağ (LAN) adresleri DoH sunucusu olarak kullanılamaz."
+        }
+        if (uri.port != -1) {
+            require(uri.port in 1..65535) { "Geçersiz port numarası." }
+        }
+        URL(trimmed)
+        trimmed
+    }
+
+    /**
+     * İsteğe bağlı Bootstrap IP (IPv4 veya IPv6) değerini DNS çözümlemesi tetiklemeden doğrular.
+     */
+    fun validateBootstrapIp(rawIp: String): Result<String> = runCatching {
+        val trimmed = rawIp.trim()
+        if (trimmed.isEmpty()) return@runCatching ""
+        require(trimmed.length <= 64 && trimmed.none { it.isWhitespace() || it.code < 0x20 || it.code == 0x7F }) {
+            "Geçersiz IP adresi biçimi."
+        }
+        val isIpv4 = IPV4_LITERAL_REGEX.matches(trimmed)
+        val isIpv6 = !isIpv4 && trimmed.contains(':') && IPV6_CHARS_REGEX.matches(trimmed) &&
+            runCatching { InetAddress.getByName(trimmed) }.isSuccess
+        require(isIpv4 || isIpv6) {
+            "Bootstrap IP geçerli bir IPv4 (örn. 1.1.1.1) veya IPv6 adresi olmalıdır."
+        }
+        trimmed
+    }
+
+    /**
+     * Ham RFC 1035 DNS sorgusunu sayısal IP veya doğrulanan özel DoH uç noktasına gönderir.
      */
     suspend fun resolveWireQuery(
         dnsQuery: ByteArray,
         preset: DohPreset = DohPreset.CLOUDFLARE,
-        timeoutMs: Int = 3500
+        timeoutMs: Int = 3500,
+        customEndpointUrl: String? = null
     ): Result<ByteArray> = withContext(Dispatchers.IO) {
         runCatching {
             require(dnsQuery.size in 12..65535) { "Geçersiz DNS sorgu boyutu" }
-            val url = URL(preset.dohUrl)
+            val resolvedEndpoint = when {
+                !customEndpointUrl.isNullOrBlank() -> validateCustomDohUrl(customEndpointUrl).getOrThrow()
+                preset == DohPreset.CUSTOM -> DohPreset.CLOUDFLARE.dohUrl
+                else -> preset.dohUrl
+            }
+            val url = URL(resolvedEndpoint)
             val connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
+                instanceFollowRedirects = false
                 doOutput = true
                 useCaches = false
                 setRequestProperty("Content-Type", "application/dns-message")
@@ -118,10 +326,11 @@ object DohResolver {
         hostname: String,
         preset: DohPreset = DohPreset.CLOUDFLARE,
         recordType: Int = DNS_TYPE_A,
-        timeoutMs: Int = 3500
+        timeoutMs: Int = 3500,
+        customEndpointUrl: String? = null
     ): Result<List<String>> {
         val query = buildDnsQuery(hostname, recordType)
-        return resolveWireQuery(query, preset, timeoutMs).map { response ->
+        return resolveWireQuery(query, preset, timeoutMs, customEndpointUrl).map { response ->
             parseIpAnswers(response, recordType)
         }
     }

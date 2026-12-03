@@ -11,10 +11,17 @@ import androidx.core.content.ContextCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -45,8 +52,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -72,6 +81,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,6 +92,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -95,6 +106,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.goodtunnel.app.BuildConfig
 import com.goodtunnel.app.dns.DohPreset
+import com.goodtunnel.app.dns.DohResolver
 import com.goodtunnel.app.profile.DpiRoutingMode
 import com.goodtunnel.app.profile.SavedNetworkEntry
 import com.goodtunnel.app.profile.SplitTunnelMode
@@ -103,6 +115,12 @@ import com.goodtunnel.app.ui.InstalledAppInfo
 import com.goodtunnel.app.ui.MainUiState
 import com.goodtunnel.app.ui.theme.EmeraldConnected
 import com.goodtunnel.app.ui.theme.EmeraldConnectedBright
+
+enum class SettingsFocusTarget {
+    NONE,
+    DNS,
+    ADBLOCK
+}
 
 private enum class SettingsCategory(val label: String) {
     NETWORK("Ağ & DNS"),
@@ -122,6 +140,12 @@ fun SettingsScreen(
     onDismissExportPreview: () -> Unit,
     onImportProfiles: (String) -> Unit,
     onShowMessage: (String) -> Unit,
+    focusTarget: SettingsFocusTarget = SettingsFocusTarget.NONE,
+    focusTrigger: Int = 0,
+    onSaveCustomDoh: (url: String, bootstrapIp: String) -> Unit = { _, _ -> },
+    onSetAdBlockEnabled: (Boolean) -> Unit = {},
+    onResetAdBlockStats: () -> Unit = {},
+    onOpenAdBlockManager: () -> Unit = {},
     onSplitTunnelModeChange: (SplitTunnelMode) -> Unit = {},
     onLoadInstalledApps: () -> Unit = {},
     onAutoSwitchChange: (Boolean) -> Unit = {},
@@ -166,6 +190,29 @@ fun SettingsScreen(
         )
     }
     var activeCategory by rememberSaveable { mutableStateOf(SettingsCategory.NETWORK) }
+    var isDnsExpanded by rememberSaveable { mutableStateOf(false) }
+    var isAdBlockExpanded by rememberSaveable { mutableStateOf(false) }
+    var customDohUrlInput by rememberSaveable(uiState.customDohUrl) { mutableStateOf(uiState.customDohUrl) }
+    var customDohBootstrapInput by rememberSaveable(uiState.customDohBootstrapIp) {
+        mutableStateOf(uiState.customDohBootstrapIp)
+    }
+    var customDohError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(focusTrigger) {
+        if (focusTrigger > 0) {
+            when (focusTarget) {
+                SettingsFocusTarget.DNS -> {
+                    activeCategory = SettingsCategory.NETWORK
+                    isDnsExpanded = true
+                }
+                SettingsFocusTarget.ADBLOCK -> {
+                    activeCategory = SettingsCategory.NETWORK
+                    isAdBlockExpanded = true
+                }
+                SettingsFocusTarget.NONE -> Unit
+            }
+        }
+    }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -283,7 +330,8 @@ fun SettingsScreen(
             ) {
                 Surface(
                     onClick = {
-                        onShowMessage("Aktif DoH: ${uiState.selectedDnsPreset.displayName}")
+                        activeCategory = SettingsCategory.NETWORK
+                        isDnsExpanded = true
                     },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(16.dp),
@@ -300,7 +348,7 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = uiState.selectedDnsPreset.displayName,
+                            text = uiState.effectiveDnsDisplayName,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = connectedGreen,
@@ -469,96 +517,416 @@ fun SettingsScreen(
             ) {
                 when (category) {
                     SettingsCategory.NETWORK -> {
-                        // Şifreli DNS (DoH) Seçimi
+                        // Şifreli DNS (DoH) Seçimi (Açılır / Kapanır)
+                        val dnsArrowRotation by animateFloatAsState(
+                            targetValue = if (isDnsExpanded) 180f else 0f,
+                            animationSpec = tween(240),
+                            label = "dns_arrow_rotation"
+                        )
                         Card(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateContentSize(
+                                    animationSpec = spring(
+                                        dampingRatio = 0.85f,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                ),
                             shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Column(
                                 modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text(
-                                    text = "Şifreli DNS (DoH)",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "DNS tabanlı engellemeleri ve DNS zehirlenmesini önlemek için şifreli DNS (HTTPS üzerinden DNS) çözümleyicisi seçin.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-
-                                uiState.selectedProfile?.let { profile ->
-                                    Text(
-                                        text = "Seçili profil DNS'i: ${profile.dns.type.uppercase()} • ${profile.dns.server}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.secondary
-                                    )
-                                }
-
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { onUseProfileDnsChange(!uiState.useProfileDns) }
-                                        .padding(vertical = 4.dp),
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { isDnsExpanded = !isDnsExpanded }
+                                        .padding(vertical = 2.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .padding(end = 12.dp),
+                                        modifier = Modifier.weight(1f),
                                         verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         Text(
-                                            text = "Profil DNS'ini Önceliklendir",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium,
+                                            text = "Şifreli DNS (DoH)",
+                                            style = MaterialTheme.typography.titleMedium,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
-                                            text = "Açıkken seçili profilin kendi DoH ayarı genel önayarın yerine kullanılır.",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            text = "Seçili: ${uiState.effectiveDnsDisplayName}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = connectedGreen,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Switch(
-                                        checked = uiState.useProfileDns,
-                                        onCheckedChange = onUseProfileDnsChange
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = if (isDnsExpanded) "Daralt" else "Genişlet",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.graphicsLayer { rotationZ = dnsArrowRotation }
                                     )
                                 }
 
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                                DohPreset.entries.forEach { preset ->
-                                    val selected = preset.id == uiState.selectedDnsPresetId
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { onSelectDnsPreset(preset.id) }
-                                            .padding(vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        RadioButton(
-                                            selected = selected,
-                                            onClick = { onSelectDnsPreset(preset.id) }
+                                AnimatedVisibility(
+                                    visible = isDnsExpanded,
+                                    enter = expandVertically(tween(260)) + fadeIn(tween(200)),
+                                    exit = shrinkVertically(tween(220)) + fadeOut(tween(150))
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = "DNS tabanlı engellemeleri ve DNS zehirlenmesini önlemek için şifreli DNS (HTTPS üzerinden DNS) çözümleyicisi seçin.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
+
+                                        uiState.selectedProfile?.let { profile ->
                                             Text(
-                                                text = preset.displayName,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = "DoH: ${preset.dohUrl}",
+                                                text = "Seçili profil DNS'i: ${profile.dns.type.uppercase()} • ${profile.dns.server}",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = MaterialTheme.colorScheme.secondary
                                             )
+                                        }
+
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { onUseProfileDnsChange(!uiState.useProfileDns) }
+                                                .padding(vertical = 4.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(end = 12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Profil DNS'ini Önceliklendir",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = "Açıkken seçili profilin kendi DoH ayarı genel önayarın yerine kullanılır.",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Switch(
+                                                checked = uiState.useProfileDns,
+                                                onCheckedChange = onUseProfileDnsChange
+                                            )
+                                        }
+
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                        DohPreset.entries.forEach { preset ->
+                                            val selected = preset.id == uiState.selectedDnsPresetId
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable { onSelectDnsPreset(preset.id) }
+                                                    .padding(vertical = 5.dp, horizontal = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                RadioButton(
+                                                    selected = selected,
+                                                    onClick = { onSelectDnsPreset(preset.id) }
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = preset.displayName,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                            color = if (selected) connectedGreen else MaterialTheme.colorScheme.onSurface,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f, fill = false)
+                                                        )
+                                                        if (preset != DohPreset.CUSTOM) {
+                                                            Surface(
+                                                                shape = RoundedCornerShape(6.dp),
+                                                                color = if (preset.isNumericIpEndpoint) connectedBg else MaterialTheme.colorScheme.surfaceVariant
+                                                            ) {
+                                                                Text(
+                                                                    text = if (preset.isNumericIpEndpoint) "IP DoH" else "Alan Adı",
+                                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = if (preset.isNumericIpEndpoint) connectedGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    val subtitle = if (preset == DohPreset.CUSTOM) {
+                                                        uiState.customDohUrl.ifBlank { preset.description }
+                                                    } else {
+                                                        "${preset.description} • ${preset.dohUrl}"
+                                                    }
+                                                    Text(
+                                                        text = subtitle,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        AnimatedVisibility(
+                                            visible = uiState.selectedDnsPreset == DohPreset.CUSTOM,
+                                            enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+                                            exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
+                                        ) {
+                                            Surface(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(top = 4.dp),
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(12.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "Özel DoH Sunucu Bilgileri",
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    OutlinedTextField(
+                                                        value = customDohUrlInput,
+                                                        onValueChange = {
+                                                            customDohUrlInput = it
+                                                            customDohError = null
+                                                        },
+                                                        label = { Text("DoH URL (HTTPS)") },
+                                                        placeholder = { Text("https://dns.ornek.com/dns-query") },
+                                                        singleLine = true,
+                                                        textStyle = MaterialTheme.typography.bodySmall.copy(
+                                                            fontFamily = FontFamily.Monospace
+                                                        ),
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    )
+                                                    OutlinedTextField(
+                                                        value = customDohBootstrapInput,
+                                                        onValueChange = {
+                                                            customDohBootstrapInput = it
+                                                            customDohError = null
+                                                        },
+                                                        label = { Text("Bootstrap IP (İsteğe bağlı)") },
+                                                        placeholder = { Text("Örn. 1.1.1.1") },
+                                                        singleLine = true,
+                                                        textStyle = MaterialTheme.typography.bodySmall.copy(
+                                                            fontFamily = FontFamily.Monospace
+                                                        ),
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    )
+                                                    customDohError?.let { err ->
+                                                        Text(
+                                                            text = err,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.error
+                                                        )
+                                                    }
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.End
+                                                    ) {
+                                                        Button(
+                                                            onClick = {
+                                                                val urlCheck = DohResolver.validateCustomDohUrl(customDohUrlInput)
+                                                                val ipCheck = DohResolver.validateBootstrapIp(customDohBootstrapInput)
+                                                                when {
+                                                                    urlCheck.isFailure -> {
+                                                                        customDohError = urlCheck.exceptionOrNull()?.localizedMessage
+                                                                            ?: "Geçerli bir https:// DoH URL girin."
+                                                                    }
+                                                                    ipCheck.isFailure -> {
+                                                                        customDohError = ipCheck.exceptionOrNull()?.localizedMessage
+                                                                            ?: "Geçerli bir IPv4/IPv6 adresi girin."
+                                                                    }
+                                                                    else -> {
+                                                                        customDohError = null
+                                                                        onSaveCustomDoh(
+                                                                            urlCheck.getOrThrow(),
+                                                                            ipCheck.getOrThrow()
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        ) {
+                                                            Text("Özel DNS'i Kaydet")
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Dahili Reklam Engelleyici (AdBlock) & Filtre Ayarları
+                        val adBlockArrowRotation by animateFloatAsState(
+                            targetValue = if (isAdBlockExpanded) 180f else 0f,
+                            animationSpec = tween(240),
+                            label = "adblock_arrow_rotation"
+                        )
+                        val adBlockStats = uiState.adBlockStats
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateContentSize(
+                                    animationSpec = spring(
+                                        dampingRatio = 0.85f,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                ),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(
+                                1.dp,
+                                if (uiState.adBlockEnabled) connectedGreen.copy(alpha = 0.45f)
+                                else MaterialTheme.colorScheme.outlineVariant
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { isAdBlockExpanded = !isAdBlockExpanded },
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "Reklam Engelleyici (AdBlock)",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = if (uiState.adBlockEnabled) {
+                                                "${adBlockStats.totalBlockedCount} engellendi • ${adBlockStats.activeRuleCount} kural"
+                                            } else {
+                                                "Kapalı • ${adBlockStats.activeRuleCount} kural hazır"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (uiState.adBlockEnabled) connectedGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Switch(
+                                            checked = uiState.adBlockEnabled,
+                                            onCheckedChange = onSetAdBlockEnabled
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = if (isAdBlockExpanded) "Daralt" else "Genişlet",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.graphicsLayer { rotationZ = adBlockArrowRotation }
+                                        )
+                                    }
+                                }
+
+                                AnimatedVisibility(
+                                    visible = isAdBlockExpanded,
+                                    enter = expandVertically(tween(260)) + fadeIn(tween(200)),
+                                    exit = shrinkVertically(tween(220)) + fadeOut(tween(150))
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Surface(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "Engellenen: ${adBlockStats.totalBlockedCount} • Aktif Kural: ${adBlockStats.activeRuleCount}",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    val lastDomain = adBlockStats.lastBlockedDomain
+                                                    Text(
+                                                        text = if (!lastDomain.isNullOrBlank()) {
+                                                            "Son engellenen: $lastDomain"
+                                                        } else {
+                                                            "DNS sorguları cihazda filtrelenir (sıfır veri çıkışı)"
+                                                        },
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                TextButton(
+                                                    onClick = onResetAdBlockStats,
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text("Sıfırla", style = MaterialTheme.typography.labelMedium)
+                                                }
+                                            }
+                                        }
+
+                                        Text(
+                                            text = "Filtre Yönetimi",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "5 yerleşik koruma modülünü, resmi AdGuard / uBlock / EasyList filtrelerini, her listenin içindeki kuralları ve canlı engelleme günlüğünü tek yerden yönetin.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+
+                                        FilledTonalButton(
+                                            onClick = onOpenAdBlockManager,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) {
+                                            Text("Koruma & Filtre Listelerini Yönet ›")
                                         }
                                     }
                                 }

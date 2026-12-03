@@ -3,6 +3,7 @@ package com.goodtunnel.app.widget
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -54,58 +55,43 @@ class GoodTunnelWidgetProvider : AppWidgetProvider() {
         }
     }
 
-    override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == ACTION_TOGGLE_VPN) {
-            handleToggleVpn(context.applicationContext)
-            return
-        }
-        super.onReceive(context, intent)
-    }
-
-    private fun handleToggleVpn(appContext: Context) {
-        when (VpnStateHolder.state.value) {
-            is VpnState.Connected,
-            is VpnState.Connecting -> {
-                GoodTunnelVpnService.stop(appContext)
-                requestUpdate(appContext)
-            }
-
-            is VpnState.Disconnected,
-            is VpnState.Error -> {
-                val prepareIntent = VpnService.prepare(appContext)
-                if (prepareIntent != null) {
-                    val openMainIntent = Intent(appContext, MainActivity::class.java).apply {
-                        component = ComponentName(appContext, MainActivity::class.java)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    }
-                    appContext.startActivity(openMainIntent)
-                    return
-                }
-
-                val pendingResult = goAsync()
-                widgetScope.launch {
-                    try {
-                        val repo = ProfileRepository(appContext)
-                        val profiles = repo.initialize()
-                        val selectedId = repo.selectedProfileId.value
-                        val selectedProfile = profiles.firstOrNull { it.id == selectedId }
-                            ?: profiles.firstOrNull()
-                        cachedProfileName = selectedProfile?.name
-                        GoodTunnelVpnService.start(
-                            context = appContext,
-                            profileId = selectedProfile?.id ?: selectedId
-                        )
-                        requestUpdate(appContext)
-                    } finally {
-                        pendingResult.finish()
-                    }
-                }
-            }
-        }
-    }
-
     companion object {
         const val ACTION_TOGGLE_VPN = "com.goodtunnel.app.widget.ACTION_TOGGLE_VPN"
+
+        internal suspend fun handleToggleVpnAsync(appContext: Context) {
+            when (VpnStateHolder.state.value) {
+                is VpnState.Connected,
+                is VpnState.Connecting -> {
+                    GoodTunnelVpnService.stop(appContext)
+                    requestUpdate(appContext)
+                }
+
+                is VpnState.Disconnected,
+                is VpnState.Error -> {
+                    val prepareIntent = VpnService.prepare(appContext)
+                    if (prepareIntent != null) {
+                        val openMainIntent = Intent(appContext, MainActivity::class.java).apply {
+                            component = ComponentName(appContext, MainActivity::class.java)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        }
+                        appContext.startActivity(openMainIntent)
+                        return
+                    }
+
+                    val repo = ProfileRepository(appContext)
+                    val profiles = repo.initialize()
+                    val selectedId = repo.selectedProfileId.value
+                    val selectedProfile = profiles.firstOrNull { it.id == selectedId }
+                        ?: profiles.firstOrNull()
+                    cachedProfileName = selectedProfile?.name
+                    GoodTunnelVpnService.start(
+                        context = appContext,
+                        profileId = selectedProfile?.id ?: selectedId
+                    )
+                    requestUpdate(appContext)
+                }
+            }
+        }
 
         private const val REQUEST_CODE_TOGGLE = 1001
         private const val REQUEST_CODE_OPEN_APP = 1002
@@ -201,7 +187,7 @@ class GoodTunnelWidgetProvider : AppWidgetProvider() {
             views.setTextColor(R.id.widget_toggle_button, btnTextColor)
 
             val toggleIntent = Intent(ACTION_TOGGLE_VPN).apply {
-                component = ComponentName(appContext, GoodTunnelWidgetProvider::class.java)
+                component = ComponentName(appContext, GoodTunnelWidgetActionReceiver::class.java)
             }
             val togglePendingIntent = PendingIntent.getBroadcast(
                 appContext,
@@ -242,6 +228,25 @@ class GoodTunnelWidgetProvider : AppWidgetProvider() {
                 bytesPerSec >= 1_000_000L -> String.format("%.1f MB/s", bytesPerSec / 1_000_000.0)
                 bytesPerSec >= 1_000L -> "${bytesPerSec / 1_000L} KB/s"
                 else -> "$bytesPerSec B/s"
+            }
+        }
+    }
+}
+
+/**
+ * Yalnızca uygulama içi widget tıklama PendingIntent'lerini karşılayan exported=false alıcı.
+ * Harici uygulamaların widget action'ı taklit ederek VPN'i kapatmasını önler.
+ */
+class GoodTunnelWidgetActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != GoodTunnelWidgetProvider.ACTION_TOGGLE_VPN) return
+        val pendingResult = goAsync()
+        val appContext = context.applicationContext
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                GoodTunnelWidgetProvider.handleToggleVpnAsync(appContext)
+            } finally {
+                pendingResult.finish()
             }
         }
     }

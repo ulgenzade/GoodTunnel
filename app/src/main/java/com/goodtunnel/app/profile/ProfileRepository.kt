@@ -7,7 +7,11 @@ import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.telephony.TelephonyManager
+import com.goodtunnel.app.adblock.AdBlockEngine
+import com.goodtunnel.app.adblock.AdBlockFilterPresets
+import com.goodtunnel.app.adblock.CustomAdBlockListConfig
 import com.goodtunnel.app.dns.DohPreset
+import com.goodtunnel.app.dns.DohResolver
 import java.io.File
 import java.net.URI
 import java.security.MessageDigest
@@ -50,7 +54,15 @@ internal data class ProfilePreferencesSnapshot(
     val bypassDomains: List<String> = emptyList(),
     val dpiRoutingMode: DpiRoutingMode = DpiRoutingMode.ALL_EXCEPT_BYPASS,
     val defaultSpeedTestProviderId: String = "cloudflare",
-    val lastSeenChangelogVersion: String = ""
+    val lastSeenChangelogVersion: String = "",
+    val customDohUrl: String = "",
+    val customDohBootstrapIp: String = "",
+    val adBlockEnabled: Boolean = false,
+    val adBlockAutoUpdate: Boolean = true,
+    val enabledAdBlockListIds: List<String> = AdBlockFilterPresets.DEFAULT_ENABLED_IDS,
+    val adBlockWhitelist: List<String> = emptyList(),
+    val adBlockCustomBlocklist: List<String> = emptyList(),
+    val customAdBlockLists: List<CustomAdBlockListConfig> = emptyList()
 ) {
     companion object {
         const val DEFAULT_PROFILE_ID = "tr-genel-1"
@@ -117,6 +129,30 @@ class ProfileRepository(context: Context) {
     private val _lastSeenChangelogVersion = MutableStateFlow("")
     val lastSeenChangelogVersion: StateFlow<String> = _lastSeenChangelogVersion.asStateFlow()
 
+    private val _customDohUrl = MutableStateFlow("")
+    val customDohUrl: StateFlow<String> = _customDohUrl.asStateFlow()
+
+    private val _customDohBootstrapIp = MutableStateFlow("")
+    val customDohBootstrapIp: StateFlow<String> = _customDohBootstrapIp.asStateFlow()
+
+    private val _adBlockEnabled = MutableStateFlow(false)
+    val adBlockEnabled: StateFlow<Boolean> = _adBlockEnabled.asStateFlow()
+
+    private val _adBlockAutoUpdate = MutableStateFlow(true)
+    val adBlockAutoUpdate: StateFlow<Boolean> = _adBlockAutoUpdate.asStateFlow()
+
+    private val _enabledAdBlockListIds = MutableStateFlow<Set<String>>(AdBlockFilterPresets.DEFAULT_ENABLED_IDS.toSet())
+    val enabledAdBlockListIds: StateFlow<Set<String>> = _enabledAdBlockListIds.asStateFlow()
+
+    private val _adBlockWhitelist = MutableStateFlow<List<String>>(emptyList())
+    val adBlockWhitelist: StateFlow<List<String>> = _adBlockWhitelist.asStateFlow()
+
+    private val _adBlockCustomBlocklist = MutableStateFlow<List<String>>(emptyList())
+    val adBlockCustomBlocklist: StateFlow<List<String>> = _adBlockCustomBlocklist.asStateFlow()
+
+    private val _customAdBlockLists = MutableStateFlow<List<CustomAdBlockListConfig>>(emptyList())
+    val customAdBlockLists: StateFlow<List<CustomAdBlockListConfig>> = _customAdBlockLists.asStateFlow()
+
     private var cachedDefaultProfiles: List<DpiProfile> = emptyList()
     private var prefsSnapshot = ProfilePreferencesSnapshot()
     private var prefsLoaded = false
@@ -164,10 +200,210 @@ class ProfileRepository(context: Context) {
 
     suspend fun setSelectedDnsPreset(presetId: String) = withContext(Dispatchers.IO) {
         ioMutex.withLock {
+            ensurePrefsLoadedLocked()
             val normalized = DohPreset.fromId(presetId).id
             prefsSnapshot = prefsSnapshot.copy(selectedDnsPresetId = normalized)
             savePrefsLocked(prefsSnapshot)
             _selectedDnsPresetId.value = normalized
+        }
+    }
+
+    suspend fun setCustomDohConfig(url: String, bootstrapIp: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val validUrl = DohResolver.validateCustomDohUrl(url).getOrElse { return@withContext Result.failure(it) }
+        val validBootstrap = DohResolver.validateBootstrapIp(bootstrapIp).getOrElse { return@withContext Result.failure(it) }
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            prefsSnapshot = prefsSnapshot.copy(
+                selectedDnsPresetId = DohPreset.CUSTOM.id,
+                customDohUrl = validUrl,
+                customDohBootstrapIp = validBootstrap
+            )
+            savePrefsLocked(prefsSnapshot)
+            _selectedDnsPresetId.value = DohPreset.CUSTOM.id
+            _customDohUrl.value = validUrl
+            _customDohBootstrapIp.value = validBootstrap
+        }
+        Result.success(Unit)
+    }
+
+    suspend fun setAdBlockEnabled(enabled: Boolean) = withContext(Dispatchers.IO) {
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            prefsSnapshot = prefsSnapshot.copy(adBlockEnabled = enabled)
+            savePrefsLocked(prefsSnapshot)
+            _adBlockEnabled.value = enabled
+        }
+    }
+
+    suspend fun setAdBlockAutoUpdate(enabled: Boolean) = withContext(Dispatchers.IO) {
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            prefsSnapshot = prefsSnapshot.copy(adBlockAutoUpdate = enabled)
+            savePrefsLocked(prefsSnapshot)
+            _adBlockAutoUpdate.value = enabled
+        }
+    }
+
+    suspend fun setAdBlockFilterListEnabled(listId: String, enabled: Boolean) = withContext(Dispatchers.IO) {
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            val knownCustom = prefsSnapshot.customAdBlockLists.any { it.id == listId }
+            if (AdBlockFilterPresets.findById(listId) == null && !knownCustom) {
+                return@withContext
+            }
+            val updatedSet = LinkedHashSet(prefsSnapshot.enabledAdBlockListIds)
+            if (enabled) updatedSet.add(listId) else updatedSet.remove(listId)
+            val updatedList = updatedSet.toList()
+            prefsSnapshot = prefsSnapshot.copy(enabledAdBlockListIds = updatedList)
+            savePrefsLocked(prefsSnapshot)
+            _enabledAdBlockListIds.value = updatedSet
+        }
+    }
+
+    suspend fun setEnabledAdBlockListIds(listIds: Set<String>) = withContext(Dispatchers.IO) {
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            val customIds = prefsSnapshot.customAdBlockLists.map { it.id }.toSet()
+            val valid = listIds.filter { AdBlockFilterPresets.findById(it) != null || it in customIds }
+            val preservedCustom = prefsSnapshot.enabledAdBlockListIds.filter { it in customIds }
+            val combined = (valid + preservedCustom).distinct()
+            prefsSnapshot = prefsSnapshot.copy(enabledAdBlockListIds = combined)
+            savePrefsLocked(prefsSnapshot)
+            _enabledAdBlockListIds.value = combined.toSet()
+        }
+    }
+
+    suspend fun addAdBlockWhitelistBatch(domains: Collection<String>): Int = withContext(Dispatchers.IO) {
+        val cleaned = domains.mapNotNull { sanitizeDomainRule(it) }
+        if (cleaned.isEmpty()) return@withContext 0
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            val existingLower = prefsSnapshot.adBlockWhitelist.mapTo(HashSet()) { it.lowercase() }
+            val toAdd = cleaned.filter { existingLower.add(it.lowercase()) }
+            if (toAdd.isEmpty()) return@withLock 0
+            val updated = prefsSnapshot.adBlockWhitelist + toAdd
+            prefsSnapshot = prefsSnapshot.copy(adBlockWhitelist = updated)
+            savePrefsLocked(prefsSnapshot)
+            _adBlockWhitelist.value = updated
+            toAdd.size
+        }
+    }
+
+    suspend fun addAdBlockBlacklistBatch(domains: Collection<String>): Int = withContext(Dispatchers.IO) {
+        val cleaned = domains.mapNotNull { sanitizeDomainRule(it) }
+        if (cleaned.isEmpty()) return@withContext 0
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            val existingLower = prefsSnapshot.adBlockCustomBlocklist.mapTo(HashSet()) { it.lowercase() }
+            val toAdd = cleaned.filter { existingLower.add(it.lowercase()) }
+            if (toAdd.isEmpty()) return@withLock 0
+            val updated = prefsSnapshot.adBlockCustomBlocklist + toAdd
+            prefsSnapshot = prefsSnapshot.copy(adBlockCustomBlocklist = updated)
+            savePrefsLocked(prefsSnapshot)
+            _adBlockCustomBlocklist.value = updated
+            toAdd.size
+        }
+    }
+
+    suspend fun addCustomAdBlockList(name: String, rawUrl: String): Result<CustomAdBlockListConfig> = withContext(Dispatchers.IO) {
+        val cleanName = name.trim().filterNot { it.code < 0x20 || it.code == 0x7F }.take(64)
+        if (cleanName.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Lütfen liste için bir ad girin."))
+        }
+        val validUrl = AdBlockEngine.validateCustomListUrl(rawUrl).getOrElse {
+            return@withContext Result.failure(it)
+        }
+        val created = CustomAdBlockListConfig(
+            id = "custom-${System.currentTimeMillis()}",
+            name = cleanName,
+            url = validUrl
+        )
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            if (prefsSnapshot.customAdBlockLists.any { it.url.equals(validUrl, ignoreCase = true) }) {
+                return@withContext Result.failure(IllegalStateException("Bu URL zaten özel listeleriniz arasında."))
+            }
+            val updatedLists = prefsSnapshot.customAdBlockLists + created
+            val updatedIds = (prefsSnapshot.enabledAdBlockListIds + created.id).distinct()
+            prefsSnapshot = prefsSnapshot.copy(
+                customAdBlockLists = updatedLists,
+                enabledAdBlockListIds = updatedIds
+            )
+            savePrefsLocked(prefsSnapshot)
+            _customAdBlockLists.value = updatedLists
+            _enabledAdBlockListIds.value = updatedIds.toSet()
+        }
+        Result.success(created)
+    }
+
+    suspend fun removeCustomAdBlockList(listId: String) = withContext(Dispatchers.IO) {
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            val updatedLists = prefsSnapshot.customAdBlockLists.filterNot { it.id == listId }
+            val updatedIds = prefsSnapshot.enabledAdBlockListIds.filterNot { it == listId }
+            prefsSnapshot = prefsSnapshot.copy(
+                customAdBlockLists = updatedLists,
+                enabledAdBlockListIds = updatedIds
+            )
+            savePrefsLocked(prefsSnapshot)
+            _customAdBlockLists.value = updatedLists
+            _enabledAdBlockListIds.value = updatedIds.toSet()
+        }
+    }
+
+    suspend fun addAdBlockWhitelistDomain(domain: String): Boolean = withContext(Dispatchers.IO) {
+        val normalized = sanitizeDomainRule(domain) ?: return@withContext false
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            if (prefsSnapshot.adBlockWhitelist.any { it.equals(normalized, ignoreCase = true) }) {
+                return@withContext false
+            }
+            val updated = prefsSnapshot.adBlockWhitelist + normalized
+            prefsSnapshot = prefsSnapshot.copy(adBlockWhitelist = updated)
+            savePrefsLocked(prefsSnapshot)
+            _adBlockWhitelist.value = updated
+            true
+        }
+    }
+
+    suspend fun removeAdBlockWhitelistDomain(domain: String) = withContext(Dispatchers.IO) {
+        val normalized = sanitizeDomainRule(domain) ?: domain.trim().lowercase()
+        if (normalized.isEmpty()) return@withContext
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            val updated = prefsSnapshot.adBlockWhitelist.filterNot { it.equals(normalized, ignoreCase = true) }
+            if (updated.size == prefsSnapshot.adBlockWhitelist.size) return@withContext
+            prefsSnapshot = prefsSnapshot.copy(adBlockWhitelist = updated)
+            savePrefsLocked(prefsSnapshot)
+            _adBlockWhitelist.value = updated
+        }
+    }
+
+    suspend fun addAdBlockCustomBlocklistDomain(domain: String): Boolean = withContext(Dispatchers.IO) {
+        val normalized = sanitizeDomainRule(domain) ?: return@withContext false
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            if (prefsSnapshot.adBlockCustomBlocklist.any { it.equals(normalized, ignoreCase = true) }) {
+                return@withContext false
+            }
+            val updated = prefsSnapshot.adBlockCustomBlocklist + normalized
+            prefsSnapshot = prefsSnapshot.copy(adBlockCustomBlocklist = updated)
+            savePrefsLocked(prefsSnapshot)
+            _adBlockCustomBlocklist.value = updated
+            true
+        }
+    }
+
+    suspend fun removeAdBlockCustomBlocklistDomain(domain: String) = withContext(Dispatchers.IO) {
+        val normalized = sanitizeDomainRule(domain) ?: domain.trim().lowercase()
+        if (normalized.isEmpty()) return@withContext
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            val updated = prefsSnapshot.adBlockCustomBlocklist.filterNot { it.equals(normalized, ignoreCase = true) }
+            if (updated.size == prefsSnapshot.adBlockCustomBlocklist.size) return@withContext
+            prefsSnapshot = prefsSnapshot.copy(adBlockCustomBlocklist = updated)
+            savePrefsLocked(prefsSnapshot)
+            _adBlockCustomBlocklist.value = updated
         }
     }
 
@@ -959,7 +1195,8 @@ class ProfileRepository(context: Context) {
             val loaded = json.decodeFromString<ProfilePreferencesSnapshot>(raw)
             loaded.copy(
                 networkProfileCache = trimNetworkCacheLru(LinkedHashMap(loaded.networkProfileCache)),
-                bypassDomains = loaded.bypassDomains.mapNotNull { sanitizeDomainRule(it) }.distinct()
+                bypassDomains = loaded.bypassDomains.mapNotNull { sanitizeDomainRule(it) }.distinct(),
+                enabledAdBlockListIds = AdBlockFilterPresets.migrateLegacyEnabledIds(loaded.enabledAdBlockListIds)
             )
         }.getOrDefault(ProfilePreferencesSnapshot())
     }
@@ -1012,6 +1249,14 @@ class ProfileRepository(context: Context) {
         _dpiRoutingMode.value = snapshot.dpiRoutingMode
         _defaultSpeedTestProviderId.value = snapshot.defaultSpeedTestProviderId
         _lastSeenChangelogVersion.value = snapshot.lastSeenChangelogVersion
+        _customDohUrl.value = snapshot.customDohUrl
+        _customDohBootstrapIp.value = snapshot.customDohBootstrapIp
+        _adBlockEnabled.value = snapshot.adBlockEnabled
+        _adBlockAutoUpdate.value = snapshot.adBlockAutoUpdate
+        _enabledAdBlockListIds.value = snapshot.enabledAdBlockListIds.toSet()
+        _adBlockWhitelist.value = snapshot.adBlockWhitelist
+        _adBlockCustomBlocklist.value = snapshot.adBlockCustomBlocklist
+        _customAdBlockLists.value = snapshot.customAdBlockLists
         syncNetworkStateFlowsLocked(snapshot)
     }
 

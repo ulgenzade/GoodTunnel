@@ -1,5 +1,7 @@
 package com.goodtunnel.app.ui.screens
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -47,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -70,6 +73,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -94,12 +98,16 @@ fun HomeScreen(
     onConnectClick: () -> Unit,
     onDisconnectClick: () -> Unit,
     onToggleDropQuic: (Boolean) -> Unit,
+    onToggleAdBlock: (Boolean) -> Unit = {},
+    onPauseAdBlockFor5Min: () -> Unit = {},
+    onResumeAdBlock: () -> Unit = {},
     onOpenProfiles: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onFindBestProfile: () -> Unit,
     onFindAndConnectBestProfile: () -> Unit = onFindBestProfile,
     onSelectProfile: (String) -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    onOpenAdBlockSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val vpnState = uiState.vpnState
@@ -130,7 +138,7 @@ fun HomeScreen(
 
     val dnsSummary = when (vpnState) {
         is VpnState.Connected -> vpnState.activeDns
-        else -> uiState.selectedDnsPreset.displayName
+        else -> uiState.effectiveDnsDisplayName
     }
 
     Column(
@@ -143,6 +151,58 @@ fun HomeScreen(
     ) {
         AnimatedVisibility(visible = uiState.isAnotherVpnActive) {
             ConflictWarningCard()
+        }
+
+        AnimatedVisibility(
+            visible = uiState.isSystemPrivateDnsActive && (uiState.adBlockEnabled || vpnState is VpnState.Connected)
+        ) {
+            val context = LocalContext.current
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Android Özel DNS (DoT) Aktif",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Cihaz Ayarları → Özel DNS (${uiState.systemPrivateDnsHost ?: "Açık"}) nedeniyle Reklam Engelleyici ve yerel DoH atlanıyor.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_WIRELESS_SETTINGS).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                )
+                            }
+                        }
+                    ) {
+                        Text("Ayarlar")
+                    }
+                }
+            }
         }
 
         if (vpnState is VpnState.Error) {
@@ -427,12 +487,174 @@ fun HomeScreen(
                         maxLines = 1
                     )
                     Text(
-                        text = uiState.selectedDnsPreset.displayName,
+                        text = uiState.effectiveDnsDisplayName,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+        }
+
+        // Dahili Reklam Engelleyici (AdBlock) Kartı
+        val adBlockOn = uiState.adBlockEnabled
+        val adBlockStats = uiState.adBlockStats
+        var pauseTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(adBlockStats.pausedUntilMs) {
+            if (adBlockStats.pausedUntilMs > System.currentTimeMillis()) {
+                while (true) {
+                    val current = System.currentTimeMillis()
+                    pauseTickMs = current
+                    if (current >= adBlockStats.pausedUntilMs) break
+                    delay(1000L)
+                }
+            } else {
+                pauseTickMs = System.currentTimeMillis()
+            }
+        }
+        val remainingPauseSecs = ((adBlockStats.pausedUntilMs - pauseTickMs) / 1000L).coerceAtLeast(0L)
+        val adBlockPaused = adBlockOn && remainingPauseSecs > 0L
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(
+                1.dp,
+                when {
+                    adBlockPaused -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
+                    adBlockOn -> connectedGreen.copy(alpha = 0.45f)
+                    else -> MaterialTheme.colorScheme.outlineVariant
+                }
+            )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggleAdBlock(!adBlockOn) },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Reklam Engelleyici",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = when {
+                                    adBlockPaused -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f)
+                                    adBlockOn -> connectedBg
+                                    else -> MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    when {
+                                        adBlockPaused -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
+                                        adBlockOn -> connectedGreen.copy(alpha = 0.5f)
+                                        else -> MaterialTheme.colorScheme.outlineVariant
+                                    }
+                                )
+                            ) {
+                                Text(
+                                    text = when {
+                                        adBlockPaused -> "DURAKLATILDI"
+                                        adBlockOn -> "AÇIK"
+                                        else -> "KAPALI"
+                                    },
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = when {
+                                        adBlockPaused -> MaterialTheme.colorScheme.tertiary
+                                        adBlockOn -> connectedGreen
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                        }
+                        Text(
+                            text = when {
+                                adBlockPaused -> {
+                                    val m = remainingPauseSecs / 60L
+                                    val s = remainingPauseSecs % 60L
+                                    String.format(Locale.ROOT, "Geri sayım: %02d:%02d • Sonra otomatik açılır", m, s)
+                                }
+                                adBlockOn -> {
+                                    "${adBlockStats.todayBlockedCount} bugün • %${adBlockStats.blockRatePercent} engellendi (${adBlockStats.activeRuleCount} kural)"
+                                }
+                                else -> {
+                                    "DNS tabanlı reklam ve izleyici koruması (${adBlockStats.activeRuleCount} kural hazır)"
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = adBlockOn,
+                        onCheckedChange = onToggleAdBlock
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (adBlockOn) {
+                        TextButton(
+                            onClick = if (adBlockPaused) onResumeAdBlock else onPauseAdBlockFor5Min,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = if (adBlockPaused) "Devam Et" else "5 dk Duraklat",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (adBlockPaused) connectedGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "Koruma & Filtre Listeleri (${uiState.enabledAdBlockListIds.size} aktif)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    TextButton(
+                        onClick = onOpenAdBlockSettings,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "Yönet ›",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = connectedGreen
+                        )
+                    }
                 }
             }
         }

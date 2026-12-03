@@ -118,7 +118,8 @@ class SmartProfileSelector(
         target: ProbeTarget,
         timeoutMs: Int = DEFAULT_TIMEOUT_MS,
         socksProxyPort: Int? = null,
-        dohPreset: DohPreset = DohPreset.CLOUDFLARE
+        dohPreset: DohPreset = DohPreset.CLOUDFLARE,
+        customDohUrl: String? = null
     ): TargetProbeResult = withContext(Dispatchers.IO) {
         val startedNs = System.nanoTime()
         var resolvedIp: String? = null
@@ -128,7 +129,8 @@ class SmartProfileSelector(
                     hostname = target.host,
                     preset = dohPreset,
                     recordType = 1,
-                    timeoutMs = minOf(timeoutMs, 2000)
+                    timeoutMs = minOf(timeoutMs, 2000),
+                    customEndpointUrl = customDohUrl
                 ).getOrNull()?.firstOrNull()
                 if (resolvedIp != null) {
                     InetSocketAddress(resolvedIp, target.port)
@@ -293,13 +295,14 @@ class SmartProfileSelector(
         targets: List<ProbeTarget> = defaultTargets(),
         timeoutMs: Int = DEFAULT_TIMEOUT_MS,
         socksProxyPort: Int? = null,
-        dohPreset: DohPreset = DohPreset.CLOUDFLARE
+        dohPreset: DohPreset = DohPreset.CLOUDFLARE,
+        customDohUrl: String? = null
     ): List<TargetProbeResult> = coroutineScope {
         val semaphore = Semaphore(MAX_CONCURRENT_PROBES)
         targets.map { target ->
             async {
                 semaphore.withPermit {
-                    probeTcpTls(target, timeoutMs, socksProxyPort, dohPreset)
+                    probeTcpTls(target, timeoutMs, socksProxyPort, dohPreset, customDohUrl)
                 }
             }
         }.awaitAll()
@@ -314,7 +317,8 @@ class SmartProfileSelector(
         targets: List<ProbeTarget> = defaultTargets(),
         dohPreset: DohPreset = DohPreset.CLOUDFLARE,
         timeoutMs: Int = DEFAULT_TIMEOUT_MS,
-        testProxyPort: Int = DEFAULT_TEST_PROXY_PORT
+        testProxyPort: Int = DEFAULT_TEST_PROXY_PORT,
+        customDohUrl: String? = null
     ): ProfileEvaluation {
         val networkKeyHash = profileRepository?.getCurrentNetworkKeyHash() ?: "active"
         if (!NativeEngineBridge.isNativeLoaded()) {
@@ -341,7 +345,8 @@ class SmartProfileSelector(
                 timeoutMs = timeoutMs,
                 testProxyPort = testProxyPort,
                 dohPreset = dohPreset,
-                networkKeyHash = networkKeyHash
+                networkKeyHash = networkKeyHash,
+                customDohUrl = customDohUrl
             )
         }
     }
@@ -356,6 +361,7 @@ class SmartProfileSelector(
         timeoutMs: Int = DEFAULT_TIMEOUT_MS,
         testProxyPort: Int = DEFAULT_TEST_PROXY_PORT,
         dohPreset: DohPreset = DohPreset.CLOUDFLARE,
+        customDohUrl: String? = null,
         onProgress: (StrategyScanProgress) -> Unit = {}
     ): SelectionResult {
         val networkKeyHash = profileRepository?.getCurrentNetworkKeyHash() ?: "active"
@@ -386,7 +392,8 @@ class SmartProfileSelector(
                     timeoutMs = timeoutMs,
                     testProxyPort = testProxyPort,
                     dohPreset = dohPreset,
-                    networkKeyHash = networkKeyHash
+                    networkKeyHash = networkKeyHash,
+                    customDohUrl = customDohUrl
                 )
                 evaluations.add(evaluation)
                 onProgress(
@@ -415,6 +422,7 @@ class SmartProfileSelector(
         maxProfilesToTry: Int = MAX_PROFILES_TO_TRY,
         socksProxyPort: Int? = null,
         dohPreset: DohPreset = DohPreset.CLOUDFLARE,
+        customDohUrl: String? = null,
         activateProfileAndWait: (suspend (DpiProfile) -> Boolean)? = null
     ): SelectionResult {
         val orderedProfiles = prioritizeCachedProfile(profiles, networkKeyHash)
@@ -443,13 +451,15 @@ class SmartProfileSelector(
                 evaluateProfileWithTemporaryProxy(
                     profile = profile,
                     targets = targets,
-                    dohPreset = dohPreset
+                    dohPreset = dohPreset,
+                    customDohUrl = customDohUrl
                 )
             } else {
                 val results = runTargetSuite(
                     targets = targets,
                     socksProxyPort = socksProxyPort,
-                    dohPreset = dohPreset
+                    dohPreset = dohPreset,
+                    customDohUrl = customDohUrl
                 )
                 buildEvaluation(profile, results, networkKeyHash)
             }
@@ -470,7 +480,8 @@ class SmartProfileSelector(
         timeoutMs: Int,
         testProxyPort: Int,
         dohPreset: DohPreset,
-        networkKeyHash: String
+        networkKeyHash: String,
+        customDohUrl: String? = null
     ): ProfileEvaluation {
         val args = buildTestProxyArgs(profile, testProxyPort)
         val rc = NativeEngineBridge.startProxy(args, SocketProtector { true })
@@ -513,7 +524,8 @@ class SmartProfileSelector(
                     targets = targets,
                     timeoutMs = timeoutMs,
                     socksProxyPort = testProxyPort,
-                    dohPreset = dohPreset
+                    dohPreset = dohPreset,
+                    customDohUrl = customDohUrl
                 )
                 buildEvaluation(profile, results, networkKeyHash)
             }

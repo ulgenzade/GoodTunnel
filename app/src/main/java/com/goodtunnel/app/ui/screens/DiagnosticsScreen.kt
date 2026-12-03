@@ -2815,6 +2815,7 @@ private fun LiveDnsEntryRow(
     onAddBypass: () -> Unit = {}
 ) {
     val (badgeText, badgeColor) = when {
+        entry.blocked -> "Engellendi" to MaterialTheme.colorScheme.error
         !entry.success -> "Hata" to MaterialTheme.colorScheme.error
         entry.cached -> "Önbellek" to MaterialTheme.colorScheme.secondary
         else -> "DoH" to EmeraldConnectedBright

@@ -84,10 +84,12 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.goodtunnel.app.BuildConfig
+import com.goodtunnel.app.ui.screens.AdBlockManagerDialog
 import com.goodtunnel.app.ui.screens.DiagnosticsScreen
 import com.goodtunnel.app.ui.screens.DiagnosticsSection
 import com.goodtunnel.app.ui.screens.HomeScreen
 import com.goodtunnel.app.ui.screens.ProfilesScreen
+import com.goodtunnel.app.ui.screens.SettingsFocusTarget
 import com.goodtunnel.app.ui.screens.SettingsScreen
 import com.goodtunnel.app.ui.theme.EmeraldConnected
 import com.goodtunnel.app.ui.theme.EmeraldConnectedBright
@@ -114,6 +116,9 @@ fun GoodTunnelApp(
     var activeTab by rememberSaveable { mutableStateOf(GoodTunnelTab.CONNECT) }
     var diagnosticsFocusSection by remember { mutableStateOf(DiagnosticsSection.STRATEGY) }
     var diagnosticsFocusTrigger by remember { mutableIntStateOf(0) }
+    var settingsFocusTarget by remember { mutableStateOf(SettingsFocusTarget.NONE) }
+    var settingsFocusTrigger by remember { mutableIntStateOf(0) }
+    var showAdBlockManager by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     var autoRetriedPendingPath by remember { mutableStateOf<String?>(null) }
 
@@ -204,10 +209,20 @@ fun GoodTunnelApp(
                             },
                             onDisconnectClick = onDisconnectRequested,
                             onToggleDropQuic = viewModel::setDropQuicEnabled,
+                            onToggleAdBlock = viewModel::setAdBlockEnabled,
+                            onPauseAdBlockFor5Min = { viewModel.pauseAdBlockForMinutes(5) },
+                            onResumeAdBlock = viewModel::resumeAdBlock,
                             onOpenProfiles = { activeTab = GoodTunnelTab.PROFILES },
                             onOpenDiagnostics = { activeTab = GoodTunnelTab.DIAGNOSTICS },
                             onSelectProfile = viewModel::selectProfile,
-                            onOpenSettings = { activeTab = GoodTunnelTab.SETTINGS },
+                            onOpenSettings = {
+                                settingsFocusTarget = SettingsFocusTarget.DNS
+                                settingsFocusTrigger++
+                                activeTab = GoodTunnelTab.SETTINGS
+                            },
+                            onOpenAdBlockSettings = {
+                                showAdBlockManager = true
+                            },
                             onFindBestProfile = {
                                 diagnosticsFocusSection = DiagnosticsSection.STRATEGY
                                 diagnosticsFocusTrigger++
@@ -297,7 +312,13 @@ fun GoodTunnelApp(
                         SettingsScreen(
                             uiState = uiState,
                             contentPadding = innerPadding,
+                            focusTarget = settingsFocusTarget,
+                            focusTrigger = settingsFocusTrigger,
                             onSelectDnsPreset = viewModel::selectDnsPreset,
+                            onSaveCustomDoh = viewModel::saveCustomDohConfig,
+                            onSetAdBlockEnabled = viewModel::setAdBlockEnabled,
+                            onResetAdBlockStats = viewModel::resetAdBlockStats,
+                            onOpenAdBlockManager = { showAdBlockManager = true },
                             onAddDisallowedPackage = viewModel::addDisallowedPackage,
                             onRemoveDisallowedPackage = viewModel::removeDisallowedPackage,
                             onExportProfiles = viewModel::exportProfilesJson,
@@ -326,6 +347,39 @@ fun GoodTunnelApp(
                 }
             }
         }
+    }
+
+    if (showAdBlockManager) {
+        AdBlockManagerDialog(
+            uiState = uiState,
+            onSetEnabled = viewModel::setAdBlockEnabled,
+            onPauseForMinutes = viewModel::pauseAdBlockForMinutes,
+            onResumeNow = viewModel::resumeAdBlock,
+            onApplyProtectionLevel = viewModel::applyAdBlockProtectionLevel,
+            onSetAutoUpdate = viewModel::setAdBlockAutoUpdate,
+            onToggleFilterList = viewModel::toggleAdBlockFilterList,
+            onUpdateAllLists = viewModel::updateAdBlockFilterLists,
+            onUpdateSingleList = viewModel::updateSingleAdBlockFilterList,
+            onInspectList = viewModel::inspectAdBlockFilterList,
+            onDismissInspector = viewModel::dismissInspectedFilterList,
+            onAddWhitelist = viewModel::addAdBlockWhitelistDomain,
+            onRemoveWhitelist = viewModel::removeAdBlockWhitelistDomain,
+            onAddBlacklist = viewModel::addAdBlockBlacklistDomain,
+            onRemoveBlacklist = viewModel::removeAdBlockBlacklistDomain,
+            onCheckDomain = viewModel::checkDomainAdBlockStatus,
+            onAddRulesBatch = viewModel::addAdBlockRulesBatch,
+            onExportRulesText = viewModel::exportAdBlockRulesText,
+            onAddCustomList = viewModel::addCustomAdBlockList,
+            onRemoveCustomList = viewModel::removeCustomAdBlockList,
+            onSelectDnsPreset = viewModel::selectDnsPreset,
+            onResetStats = viewModel::resetAdBlockStats,
+            onShowMessage = viewModel::showMessage,
+            onDismiss = {
+                viewModel.dismissInspectedFilterList()
+                viewModel.clearDomainCheckStatus()
+                showAdBlockManager = false
+            }
+        )
     }
 
     val availableUpdate = uiState.availableUpdate
@@ -363,10 +417,10 @@ private fun WhatsNewSheet(
 
     val highlights = remember {
         listOf(
-            "Yenilenen Arayüz & Widget" to "OLED uyumlu modern tasarım, akıcı alt gezinme çubuğu, kategorize Ayarlar ve yenilenmiş ana ekran widget'ı.",
-            "Gelişmiş Hız Testi" to "Cloudflare, Ookla ve LibreSpeed desteği, canlı ibreli hız göstergesi, aktif sunucu bilgisi ve şehir bazlı sunucu seçimi.",
-            "Akıllı Ağ Geçişi & Kayıtlı Ağlar" to "Wi-Fi adı ve mobil operatör tespiti, ağa özel profil görüntüleme, düzenleme ve otomatik geçiş.",
-            "Kararlılık & Kullanım İyileştirmeleri" to "Harici VPN çakışma düzeltmesi, tek dokunuşla test sonucu temizleme ve daha kararlı tünel deneyimi."
+            "Baştan Yenilenen Reklam Engelleyici" to "uBlock Origin, AdGuard ve EasyList listeleri, 5 yerleşik koruma modülü, tek dokunuşla koruma seviyeleri (Hafif / Dengeli / Maksimum), 5–15 dk geçici duraklatma ve tam ekran yönetim.",
+            "İstatistikler, Alan Adı Testi & Hızlı Kurallar" to "Kalıcı engelleme sayacı ve oranı (%), en çok engellenen 5 alan adı, anlık alan adı testi, günlükte arama, otomatik ilk indirme ve toplu kural ekleme/yedekleme.",
+            "Özel Şifreli DNS (DoH) & Akıllı Uyarılar" to "Elle Özel DoH adresi ve Google DNS desteği, Android Özel DNS (Private DNS) çakışma uyarısı, canlı DNS/QUIC durum senkronizasyonu ve dahili ciadpi rehberi.",
+            "Güvenlik Sıkılaştırmaları & Performans" to "SSRF ve yönlendirme koruması, güvenli widget bileşeni, güçlendirilmiş yerel şifreleme ve disk okumadan anlık kural güncellemesiyle daha hızlı deneyim."
         )
     }
 

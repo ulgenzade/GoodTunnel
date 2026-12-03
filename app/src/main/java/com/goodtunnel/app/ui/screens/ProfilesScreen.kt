@@ -2,6 +2,7 @@ package com.goodtunnel.app.ui.screens
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,10 +37,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Verified
@@ -81,6 +86,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.goodtunnel.app.profile.DpiProfile
 import com.goodtunnel.app.ui.MainUiState
 import com.goodtunnel.app.ui.theme.EmeraldConnected
@@ -782,6 +789,7 @@ internal fun CustomProfileEditorDialog(
     var argsText by remember(initialArgsText, isEditing, isCloning) { mutableStateOf(initialArgsText) }
     var dropQuic by remember(initialDropQuic, isEditing, isCloning) { mutableStateOf(initialDropQuic) }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var showGuideDialog by remember { mutableStateOf(false) }
 
     val dialogTitle = when {
         isEditing -> "Özel Profili Düzenle"
@@ -826,6 +834,24 @@ internal fun CustomProfileEditorDialog(
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                FilledTonalButton(
+                    onClick = { showGuideDialog = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "ciadpi Öğretici & Argüman Rehberi",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
@@ -919,6 +945,385 @@ internal fun CustomProfileEditorDialog(
             }
         }
     )
+
+    if (showGuideDialog) {
+        CiadpiGuideDialog(
+            onAppendArg = { arg ->
+                argsText = appendCiadpiPreset(argsText, arg)
+                validationError = null
+            },
+            onApplyRecipe = { recipe ->
+                argsText = recipe
+                validationError = null
+                showGuideDialog = false
+            },
+            onDismiss = { showGuideDialog = false }
+        )
+    }
+}
+
+private data class CiadpiArgDoc(
+    val syntax: String,
+    val title: String,
+    val summary: String,
+    val whenToUse: String,
+    val quickPreset: String
+)
+
+private data class CiadpiRecipeDoc(
+    val name: String,
+    val note: String,
+    val args: String
+)
+
+@Composable
+private fun CiadpiGuideDialog(
+    onAppendArg: (String) -> Unit,
+    onApplyRecipe: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val accentGreen = if (isDark) EmeraldConnectedBright else EmeraldConnected
+
+    val argDocs = remember {
+        listOf(
+            CiadpiArgDoc(
+                syntax = "--split <konum>",
+                title = "Paketi İkiye Bölme (Split)",
+                summary = "İlk TCP/TLS paketini belirtilen byte konumundan iki parçaya ayırır. Böylece DPI cihazı alan adı (SNI) bilgisini tek pakette yakalayamaz.",
+                whenToUse = "Basit veya orta seviye DPI filtrelerinde ilk tercih edilen güvenli yöntemdir.",
+                quickPreset = "--split 1+s"
+            ),
+            CiadpiArgDoc(
+                syntax = "--disorder <konum>",
+                title = "Sıra Bozma (Disorder)",
+                summary = "Bölünen TCP parçalarını ağa ters sırayla gönderir. Hedef sunucu parçaları doğru sıraya koyarken birçok DPI kutusu bağlantıyı analiz edemez.",
+                whenToUse = "--split tek başına yetmediğinde veya Türk Telekom / Superonline gibi agresif filtrelerde kullanılır.",
+                quickPreset = "--disorder 1"
+            ),
+            CiadpiArgDoc(
+                syntax = "--tlsrec <konum>",
+                title = "TLS Kayıt Parçalama (TLS Record Split)",
+                summary = "TLS ClientHello kaydını iki ayrı TLS kaydına böler. Özellikle SNI (alan adı) bazlı TLS engellemelerini aşmada çok etkilidir.",
+                whenToUse = "HTTPS sitelerde bağlantı sıfırlanıyorsa (RST) mutlaka --disorder veya --split ile birlikte deneyin.",
+                quickPreset = "--tlsrec 1+s"
+            ),
+            CiadpiArgDoc(
+                syntax = "--fake <konum>",
+                title = "Sahte Paket Enjeksiyonu (Fake)",
+                summary = "Gerçek paketlerden önce sahte/bozuk bir ClientHello veya HTTP paketi gönderip DPI'nın kafasını karıştırır. Genellikle --ttl ile birlikte kullanılır.",
+                whenToUse = "Sıradan bölme yöntemleri çalışmadığında gelişmiş DPI cihazlarını aşmak için kullanılır.",
+                quickPreset = "--fake -1"
+            ),
+            CiadpiArgDoc(
+                syntax = "--ttl <değer>",
+                title = "Yaşam Süresi Sınırı (TTL)",
+                summary = "Sahte paketin ağda kaç yönlendirici (hop) yaşayacağını belirler. Sahte paket DPI'ya ulaşır ama hedef sunucuya varmadan düşer (ideal aralık: 5–12).",
+                whenToUse = "--fake kullanırken gerçek sunucunun sahte paketi reddetmemesi için mutlaka eklenir.",
+                quickPreset = "--ttl 8"
+            ),
+            CiadpiArgDoc(
+                syntax = "--oob <konum>",
+                title = "Bant Dışı Veri (Out-Of-Band)",
+                summary = "TCP paketine 1 byte urgent (OOB) veri ekler. Sunucu bunu yoksayar ancak bazı DPI inceleyicileri paketi yanlış çözümler.",
+                whenToUse = "Alternatif bir şaşırtma tekniği olarak özellikle eski DPI sistemlerinde işe yarar.",
+                quickPreset = "--oob 1"
+            ),
+            CiadpiArgDoc(
+                syntax = "--mod-http <bayrak>",
+                title = "HTTP Başlık Değiştirme",
+                summary = "Düz HTTP isteklerinde Host başlığının harf/boşluk yapısını değiştirir (h=Host, d=domain, r=boşluk).",
+                whenToUse = "HTTP (port 80) sitelerde yönlendirme veya uyarı sayfası çıkıyorsa eklenir.",
+                quickPreset = "--mod-http h,d"
+            ),
+            CiadpiArgDoc(
+                syntax = "--auto <mod>",
+                title = "Otomatik Yöntem (Auto)",
+                summary = "Belirtilen strateji başarısız olursa (torst = reset/zaman aşımı) sıradaki desync yöntemine otomatik geçer.",
+                whenToUse = "Farklı sitelerde farklı engel yöntemleri uygulayan ISS'lerde esneklik sağlar.",
+                quickPreset = "--auto torst"
+            ),
+            CiadpiArgDoc(
+                syntax = "--fake-sni <alan adı>",
+                title = "Sahte SNI Alan Adı",
+                summary = "--fake ile gönderilen sahte pakette yer alacak masum alan adını (örn. www.google.com) belirler.",
+                whenToUse = "DPI beyaz liste kontrolü yapıyorsa sahte paketi temiz göstermek için kullanılır.",
+                quickPreset = "--fake-sni www.google.com"
+            )
+        )
+    }
+
+    val recipes = remember {
+        listOf(
+            CiadpiRecipeDoc(
+                name = "Dengeli Başlangıç (Önerilen)",
+                note = "Çoğu ISS'de hız kaybı olmadan çalışır.",
+                args = "--disorder 1 --tlsrec 1+s"
+            ),
+            CiadpiRecipeDoc(
+                name = "Çift Parçalama + TLS",
+                note = "Katı HTTPS/SNI filtreleri için güçlüdür.",
+                args = "--split 1+s --disorder 3+s --tlsrec 1+s"
+            ),
+            CiadpiRecipeDoc(
+                name = "Sahte Paketli (TTL 8)",
+                note = "Klasik bölmenin açamadığı ağlarda deneyin.",
+                args = "--fake -1 --ttl 8 --disorder 1 --tlsrec 1+s"
+            ),
+            CiadpiRecipeDoc(
+                name = "Otomatik Yedekli Strateji",
+                note = "Engel tipine göre torst anında geçiş yapar.",
+                args = "--disorder 1 --auto torst --tlsrec 1+s"
+            )
+        )
+    }
+
+    val openExternalUrl: (String) -> Unit = { url ->
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .heightIn(max = 680.dp),
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "ciadpi Öğretici & Rehber",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Parametreler, değerler ve örnek stratejiler",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Kapat",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Konum (Offset) Değerleri Ne Anlama Gelir?",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = accentGreen
+                            )
+                            Text(
+                                text = "• 1 / 2 / 3 : Paketin başından kaç byte sonra bölüneceğini belirtir.\n" +
+                                    "• -1 : Paketin sonundan 1 byte geriyi hedefler (sahte paketlerde sık kullanılır).\n" +
+                                    "• +s : Tam SNI (alan adı) başlangıcına göre hizalar (örn. 1+s → alan adının 1. byte'ından böler).\n" +
+                                    "• +h : HTTP Host başlığı konumuna göre hizalar.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Hazır Başlangıç Kombinasyonları",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    recipes.forEach { recipe ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = recipe.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = recipe.note,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = recipe.args,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                        color = accentGreen
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                FilledTonalButton(
+                                    onClick = { onApplyRecipe(recipe.args) },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Uygula", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "ciadpi Argüman Açıklamaları",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    argDocs.forEach { doc ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                    ) {
+                                        Text(
+                                            text = doc.syntax,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = accentGreen
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = { onAppendArg(doc.quickPreset) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text("+ Ekle", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                                Text(
+                                    text = doc.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = doc.summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "Ne zaman kullanılır? ${doc.whenToUse}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Text(
+                        text = "Resmi Dokümantasyon & Topluluk",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { openExternalUrl("https://github.com/hufrea/byedpi") },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("ByeDPI Wiki", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = { openExternalUrl("https://github.com/hufrea/byedpi/discussions") },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Topluluk Forumu", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -981,7 +1386,10 @@ internal fun ImportShareUriDialog(
                     }
                 }
             ) {
-                Text("İçe Aktar")
+            Text(
+                text = "İçe Aktar",
+                modifier = Modifier.padding(0.dp)
+            )
             }
         },
         dismissButton = {

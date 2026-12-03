@@ -3,6 +3,7 @@ package com.goodtunnel.app.ui
 import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -12,6 +13,16 @@ import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.goodtunnel.app.BuildConfig
+import com.goodtunnel.app.adblock.AdBlockEngine
+import com.goodtunnel.app.adblock.AdBlockFilterList
+import com.goodtunnel.app.adblock.AdBlockFilterPresets
+import com.goodtunnel.app.adblock.AdBlockProtectionLevel
+import com.goodtunnel.app.adblock.AdBlockRuleParser
+import com.goodtunnel.app.adblock.AdBlockStats
+import com.goodtunnel.app.adblock.AdBlockUpdateProgress
+import com.goodtunnel.app.adblock.BlockedQueryEntry
+import com.goodtunnel.app.adblock.CustomAdBlockListConfig
+import com.goodtunnel.app.adblock.DomainCheckExplanation
 import com.goodtunnel.app.diagnostics.DiagnosticEvent
 import com.goodtunnel.app.diagnostics.LeakTestEngine
 import com.goodtunnel.app.diagnostics.LeakTestResult
@@ -21,8 +32,10 @@ import com.goodtunnel.app.diagnostics.SpeedTestProvider
 import com.goodtunnel.app.diagnostics.SpeedTestResult
 import com.goodtunnel.app.diagnostics.SpeedTestServer
 import com.goodtunnel.app.dns.DohPreset
+import com.goodtunnel.app.dns.DohResolver
 import com.goodtunnel.app.dns.LiveDnsEntry
 import com.goodtunnel.app.dns.LiveDnsMonitor
+import java.net.URI
 import com.goodtunnel.app.nativebridge.NativeEngineBridge
 import com.goodtunnel.app.profile.DnsConfig
 import com.goodtunnel.app.profile.DpiProfile
@@ -45,6 +58,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -115,7 +129,26 @@ data class MainUiState(
     val availableSpeedTestServers: List<SpeedTestServer> = emptyList(),
     val selectedSpeedTestServer: SpeedTestServer? = null,
     val isLoadingSpeedTestServers: Boolean = false,
-    val showWhatsNewDialog: Boolean = false
+    val showWhatsNewDialog: Boolean = false,
+    val customDohUrl: String = "",
+    val customDohBootstrapIp: String = "",
+    val adBlockEnabled: Boolean = false,
+    val adBlockAutoUpdate: Boolean = true,
+    val enabledAdBlockListIds: Set<String> = AdBlockFilterPresets.DEFAULT_ENABLED_IDS.toSet(),
+    val adBlockWhitelist: List<String> = emptyList(),
+    val adBlockCustomBlocklist: List<String> = emptyList(),
+    val customAdBlockLists: List<CustomAdBlockListConfig> = emptyList(),
+    val adBlockStats: AdBlockStats = AdBlockStats(),
+    val adBlockRecentBlocked: List<BlockedQueryEntry> = emptyList(),
+    val isUpdatingAdBlockLists: Boolean = false,
+    val adBlockUpdateProgress: AdBlockUpdateProgress? = null,
+    val updatingSingleListId: String? = null,
+    val inspectedFilterList: AdBlockFilterList? = null,
+    val inspectedFilterDomains: List<String> = emptyList(),
+    val isLoadingInspectedFilter: Boolean = false,
+    val isSystemPrivateDnsActive: Boolean = false,
+    val systemPrivateDnsHost: String? = null,
+    val domainCheckResult: DomainCheckExplanation? = null
 ) {
     val selectedProfile: DpiProfile?
         get() = profiles.firstOrNull { it.id == selectedProfileId } ?: profiles.firstOrNull()
@@ -125,6 +158,14 @@ data class MainUiState(
 
     val selectedDnsPreset: DohPreset
         get() = DohPreset.fromId(selectedDnsPresetId)
+
+    val effectiveDnsDisplayName: String
+        get() = if (selectedDnsPreset == DohPreset.CUSTOM && customDohUrl.isNotBlank()) {
+            val host = runCatching { URI(customDohUrl).host }.getOrNull().orEmpty()
+            if (host.isNotBlank()) "Özel DNS ($host)" else selectedDnsPreset.displayName
+        } else {
+            selectedDnsPreset.displayName
+        }
 
     val hasProbeFailure: Boolean
         get() = probeResults.isNotEmpty() && probeResults.any { !it.reachable }
@@ -185,7 +226,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val dpiRoutingMode: DpiRoutingMode,
         val networkCacheCount: Int,
         val savedNetworks: List<SavedNetworkEntry>,
-        val defaultSpeedTestProviderId: String
+        val defaultSpeedTestProviderId: String,
+        val customDohUrl: String = "",
+        val customDohBootstrapIp: String = "",
+        val adBlockEnabled: Boolean = false,
+        val adBlockAutoUpdate: Boolean = true,
+        val enabledAdBlockListIds: Set<String> = AdBlockFilterPresets.DEFAULT_ENABLED_IDS.toSet(),
+        val adBlockWhitelist: List<String> = emptyList(),
+        val adBlockCustomBlocklist: List<String> = emptyList(),
+        val customAdBlockLists: List<CustomAdBlockListConfig> = emptyList()
+    )
+
+    private data class RepoDnsAdBlockBundle(
+        val customDohUrl: String,
+        val customDohBootstrapIp: String,
+        val adBlockEnabled: Boolean,
+        val adBlockAutoUpdate: Boolean,
+        val enabledAdBlockListIds: Set<String>
+    )
+
+    private data class RepoAdBlockRulesBundle(
+        val whitelist: List<String>,
+        val customBlocklist: List<String>,
+        val customLists: List<CustomAdBlockListConfig>
     )
 
     private data class ActionState(
@@ -218,7 +281,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val availableSpeedTestServers: List<SpeedTestServer> = emptyList(),
         val selectedSpeedTestServer: SpeedTestServer? = null,
         val isLoadingSpeedTestServers: Boolean = false,
-        val showWhatsNewDialog: Boolean = false
+        val showWhatsNewDialog: Boolean = false,
+        val isUpdatingAdBlockLists: Boolean = false,
+        val adBlockUpdateProgress: AdBlockUpdateProgress? = null,
+        val updatingSingleListId: String? = null,
+        val inspectedFilterList: AdBlockFilterList? = null,
+        val inspectedFilterDomains: List<String> = emptyList(),
+        val isLoadingInspectedFilter: Boolean = false,
+        val isSystemPrivateDnsActive: Boolean = false,
+        val systemPrivateDnsHost: String? = null,
+        val domainCheckResult: DomainCheckExplanation? = null
     ) {
         val isRunningSpeedTest: Boolean
             get() = speedTestResult.phase in setOf(
@@ -232,6 +304,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val activeNetworkLabelFlow = MutableStateFlow("Bilinmiyor")
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var adBlockPauseResumeJob: Job? = null
     @Volatile
     private var latestWifiInfo: WifiInfo? = null
 
@@ -267,6 +340,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    private val repoDnsAdBlockFlow = combine(
+        repository.customDohUrl,
+        repository.customDohBootstrapIp,
+        repository.adBlockEnabled,
+        repository.adBlockAutoUpdate,
+        repository.enabledAdBlockListIds
+    ) { customUrl, bootstrapIp, adBlockEnabled, adBlockAutoUpdate, listIds ->
+        RepoDnsAdBlockBundle(
+            customDohUrl = customUrl,
+            customDohBootstrapIp = bootstrapIp,
+            adBlockEnabled = adBlockEnabled,
+            adBlockAutoUpdate = adBlockAutoUpdate,
+            enabledAdBlockListIds = listIds
+        )
+    }
+
+    private val repoAdBlockRulesFlow = combine(
+        repository.adBlockWhitelist,
+        repository.adBlockCustomBlocklist,
+        repository.customAdBlockLists
+    ) { whitelist, customBlocklist, customLists ->
+        RepoAdBlockRulesBundle(
+            whitelist = whitelist,
+            customBlocklist = customBlocklist,
+            customLists = customLists
+        )
+    }
+
     private val repoFlow = combine(
         combine(
             repoCoreFlow,
@@ -294,11 +395,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         },
         repository.savedNetworks,
-        repository.defaultSpeedTestProviderId
-    ) { base, savedNetworks, defaultProviderId ->
+        repository.defaultSpeedTestProviderId,
+        repoDnsAdBlockFlow,
+        repoAdBlockRulesFlow
+    ) { base, savedNetworks, defaultProviderId, dnsAdBlock, rulesBundle ->
         base.copy(
             savedNetworks = savedNetworks,
-            defaultSpeedTestProviderId = defaultProviderId
+            defaultSpeedTestProviderId = defaultProviderId,
+            customDohUrl = dnsAdBlock.customDohUrl,
+            customDohBootstrapIp = dnsAdBlock.customDohBootstrapIp,
+            adBlockEnabled = dnsAdBlock.adBlockEnabled,
+            adBlockAutoUpdate = dnsAdBlock.adBlockAutoUpdate,
+            enabledAdBlockListIds = dnsAdBlock.enabledAdBlockListIds,
+            adBlockWhitelist = rulesBundle.whitelist,
+            adBlockCustomBlocklist = rulesBundle.customBlocklist,
+            customAdBlockLists = rulesBundle.customLists
         )
     }
 
@@ -329,8 +440,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<MainUiState> = combine(
         vpnRuntimeFlow,
         repoFlow,
-        actionState
-    ) { vpn, repo, actions ->
+        actionState,
+        AdBlockEngine.stats,
+        AdBlockEngine.recentBlocked
+    ) { vpn, repo, actions, adBlockStats, recentBlocked ->
         MainUiState(
             vpnState = vpn.vpnState,
             isAnotherVpnActive = vpn.isAnotherVpnActive,
@@ -381,7 +494,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             availableSpeedTestServers = actions.availableSpeedTestServers,
             selectedSpeedTestServer = actions.selectedSpeedTestServer,
             isLoadingSpeedTestServers = actions.isLoadingSpeedTestServers,
-            showWhatsNewDialog = actions.showWhatsNewDialog
+            showWhatsNewDialog = actions.showWhatsNewDialog,
+            customDohUrl = repo.customDohUrl,
+            customDohBootstrapIp = repo.customDohBootstrapIp,
+            adBlockEnabled = repo.adBlockEnabled,
+            adBlockAutoUpdate = repo.adBlockAutoUpdate,
+            enabledAdBlockListIds = repo.enabledAdBlockListIds,
+            adBlockWhitelist = repo.adBlockWhitelist,
+            adBlockCustomBlocklist = repo.adBlockCustomBlocklist,
+            customAdBlockLists = repo.customAdBlockLists,
+            adBlockStats = adBlockStats,
+            adBlockRecentBlocked = recentBlocked,
+            isUpdatingAdBlockLists = actions.isUpdatingAdBlockLists,
+            adBlockUpdateProgress = actions.adBlockUpdateProgress,
+            updatingSingleListId = actions.updatingSingleListId,
+            inspectedFilterList = actions.inspectedFilterList,
+            inspectedFilterDomains = actions.inspectedFilterDomains,
+            isLoadingInspectedFilter = actions.isLoadingInspectedFilter,
+            isSystemPrivateDnsActive = actions.isSystemPrivateDnsActive,
+            systemPrivateDnsHost = actions.systemPrivateDnsHost,
+            domainCheckResult = actions.domainCheckResult
         )
     }.stateIn(
         scope = viewModelScope,
@@ -396,6 +528,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess {
                     val defProvider = SpeedTestProvider.fromId(repository.defaultSpeedTestProviderId.value)
                     actionState.update { it.copy(selectedSpeedTestProvider = defProvider) }
+                    AdBlockEngine.initialize(
+                        context = getApplication(),
+                        enabled = repository.adBlockEnabled.value,
+                        enabledListIds = repository.enabledAdBlockListIds.value,
+                        whitelist = repository.adBlockWhitelist.value,
+                        customBlocklist = repository.adBlockCustomBlocklist.value,
+                        customLists = repository.customAdBlockLists.value
+                    )
+                    if (repository.adBlockEnabled.value && repository.adBlockAutoUpdate.value) {
+                        val lastUpdated = AdBlockEngine.stats.value.lastUpdatedAtMs
+                        val stale = lastUpdated == 0L || (System.currentTimeMillis() - lastUpdated) > 24 * 60 * 60 * 1000L
+                        if (stale) {
+                            launch {
+                                AdBlockEngine.downloadAndUpdateLists(
+                                    context = getApplication(),
+                                    enabled = repository.adBlockEnabled.value,
+                                    enabledListIds = repository.enabledAdBlockListIds.value,
+                                    whitelist = repository.adBlockWhitelist.value,
+                                    customBlocklist = repository.adBlockCustomBlocklist.value,
+                                    customLists = repository.customAdBlockLists.value
+                                )
+                                GoodTunnelVpnService.clearActiveDnsCache()
+                            }
+                        }
+                    }
                     val seenVersion = repository.lastSeenChangelogVersion.value
                     val currentVersion = BuildConfig.VERSION_NAME
                     if (seenVersion != currentVersion) {
@@ -433,7 +590,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val callback = object : ConnectivityManager.NetworkCallback(flags) {
             override fun onAvailable(network: Network) {
-                viewModelScope.launch { syncActiveNetworkProfileIfDisconnected() }
+                viewModelScope.launch {
+                    refreshSystemPrivateDnsStatus()
+                    syncActiveNetworkProfileIfDisconnected()
+                }
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
@@ -443,16 +603,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         latestWifiInfo = info
                     }
                 }
-                viewModelScope.launch { syncActiveNetworkProfileIfDisconnected() }
+                viewModelScope.launch {
+                    refreshSystemPrivateDnsStatus()
+                    syncActiveNetworkProfileIfDisconnected()
+                }
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                updatePrivateDnsFromLinkProperties(linkProperties)
             }
 
             override fun onLost(network: Network) {
                 latestWifiInfo = null
-                viewModelScope.launch { syncActiveNetworkProfileIfDisconnected() }
+                viewModelScope.launch {
+                    refreshSystemPrivateDnsStatus()
+                    syncActiveNetworkProfileIfDisconnected()
+                }
             }
         }
         networkCallback = callback
         runCatching { cm.registerNetworkCallback(request, callback) }
+        refreshSystemPrivateDnsStatus()
+    }
+
+    private fun refreshSystemPrivateDnsStatus() {
+        val cm = connectivityManager
+            ?: (getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)
+            ?: return
+        val activeNet = cm.activeNetwork
+        val lp = if (activeNet != null) runCatching { cm.getLinkProperties(activeNet) }.getOrNull() else null
+        updatePrivateDnsFromLinkProperties(lp)
+    }
+
+    private fun updatePrivateDnsFromLinkProperties(linkProperties: LinkProperties?) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && linkProperties != null) {
+            val active = linkProperties.isPrivateDnsActive
+            val host = linkProperties.privateDnsServerName?.trim()?.takeIf { it.isNotEmpty() }
+            actionState.update { state ->
+                if (state.isSystemPrivateDnsActive != active || state.systemPrivateDnsHost != host) {
+                    state.copy(isSystemPrivateDnsActive = active, systemPrivateDnsHost = host)
+                } else {
+                    state
+                }
+            }
+        } else {
+            actionState.update { state ->
+                if (state.isSystemPrivateDnsActive || state.systemPrivateDnsHost != null) {
+                    state.copy(isSystemPrivateDnsActive = false, systemPrivateDnsHost = null)
+                } else {
+                    state
+                }
+            }
+        }
     }
 
     fun refreshActiveNetworkInfo() {
@@ -614,6 +816,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.setDropQuicOverride(enabled)
             NativeEngineBridge.setDropQuic(enabled)
+            val currentVpn = VpnStateHolder.state.value as? VpnState.Connected
+            if (currentVpn != null) {
+                VpnStateHolder.updateState(currentVpn.copy(dropQuic = enabled))
+            }
             actionState.update {
                 it.copy(
                     snackbarMessage = if (enabled) {
@@ -628,12 +834,530 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectDnsPreset(presetId: String) {
         viewModelScope.launch {
-            repository.setSelectedDnsPreset(presetId)
             val preset = DohPreset.fromId(presetId)
+            if (preset == DohPreset.CUSTOM &&
+                DohResolver.validateCustomDohUrl(repository.customDohUrl.value).isFailure
+            ) {
+                repository.setSelectedDnsPreset(preset.id)
+                actionState.update {
+                    it.copy(snackbarMessage = "Özel DNS seçildi. Aşağıdan HTTPS DoH URL adresini kaydedin.")
+                }
+                return@launch
+            }
+            repository.setSelectedDnsPreset(preset.id)
+            if (VpnStateHolder.state.value is VpnState.Connected) {
+                val customUrl = if (preset == DohPreset.CUSTOM) repository.customDohUrl.value else null
+                GoodTunnelVpnService.updateActiveDnsIfRunning(preset, customUrl)
+            }
             actionState.update {
                 it.copy(snackbarMessage = "DNS tercihi güncellendi: ${preset.displayName}")
             }
         }
+    }
+
+    fun saveCustomDohConfig(url: String, bootstrapIp: String) {
+        viewModelScope.launch {
+            repository.setCustomDohConfig(url, bootstrapIp)
+                .onSuccess {
+                    if (VpnStateHolder.state.value is VpnState.Connected) {
+                        GoodTunnelVpnService.updateActiveDnsIfRunning(
+                            preset = DohPreset.CUSTOM,
+                            customEndpointUrl = repository.customDohUrl.value
+                        )
+                    }
+                    actionState.update {
+                        it.copy(snackbarMessage = "Özel DoH sunucusu kaydedildi ve etkinleştirildi.")
+                    }
+                }
+                .onFailure { error ->
+                    actionState.update {
+                        it.copy(snackbarMessage = error.localizedMessage ?: "Geçersiz DoH adresi.")
+                    }
+                }
+        }
+    }
+
+    fun setAdBlockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            if (!enabled) {
+                adBlockPauseResumeJob?.cancel()
+                AdBlockEngine.resumeNow()
+            }
+            repository.setAdBlockEnabled(enabled)
+            syncAdBlockFast()
+            GoodTunnelVpnService.clearActiveDnsCache()
+
+            val needsInitialDownload = enabled && hasMissingRemoteAdBlockLists()
+            actionState.update {
+                it.copy(
+                    snackbarMessage = when {
+                        needsInitialDownload -> "Reklam Engelleyici açıldı; seçili listeler arka planda indiriliyor…"
+                        enabled -> "Reklam Engelleyici etkinleştirildi."
+                        else -> "Reklam Engelleyici devre dışı bırakıldı."
+                    }
+                )
+            }
+            if (needsInitialDownload) {
+                downloadMissingAdBlockListsOnly()
+            }
+        }
+    }
+
+    fun pauseAdBlockForMinutes(minutes: Int) {
+        val safeMinutes = minutes.coerceIn(1, 180)
+        adBlockPauseResumeJob?.cancel()
+        AdBlockEngine.pauseForMinutes(safeMinutes)
+        GoodTunnelVpnService.clearActiveDnsCache()
+        actionState.update {
+            it.copy(snackbarMessage = "Reklam Engelleyici $safeMinutes dakika duraklatıldı.")
+        }
+        adBlockPauseResumeJob = viewModelScope.launch {
+            delay(safeMinutes * 60_000L)
+            if (AdBlockEngine.stats.value.pausedUntilMs <= System.currentTimeMillis()) {
+                AdBlockEngine.resumeNow()
+                GoodTunnelVpnService.clearActiveDnsCache()
+                actionState.update {
+                    it.copy(snackbarMessage = "Duraklatma süresi doldu; Reklam Engelleyici tekrar aktif.")
+                }
+            }
+        }
+    }
+
+    fun resumeAdBlock() {
+        adBlockPauseResumeJob?.cancel()
+        adBlockPauseResumeJob = null
+        AdBlockEngine.resumeNow()
+        GoodTunnelVpnService.clearActiveDnsCache()
+        actionState.update {
+            it.copy(snackbarMessage = "Reklam Engelleyici tekrar etkinleştirildi.")
+        }
+    }
+
+    fun applyAdBlockProtectionLevel(level: AdBlockProtectionLevel) {
+        viewModelScope.launch {
+            repository.setEnabledAdBlockListIds(level.listIds)
+            syncAdBlockEngine()
+            GoodTunnelVpnService.clearActiveDnsCache()
+            val missing = hasMissingRemoteAdBlockLists()
+            actionState.update {
+                it.copy(
+                    snackbarMessage = if (missing) {
+                        "${level.label} koruma seviyesi seçildi; eksik listeler indiriliyor…"
+                    } else {
+                        "${level.label} koruma seviyesi uygulandı."
+                    }
+                )
+            }
+            if (missing) {
+                downloadMissingAdBlockListsOnly()
+            }
+        }
+    }
+
+    fun setAdBlockAutoUpdate(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setAdBlockAutoUpdate(enabled)
+        }
+    }
+
+    fun toggleAdBlockFilterList(listId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setAdBlockFilterListEnabled(listId, enabled)
+            syncAdBlockEngine()
+            GoodTunnelVpnService.clearActiveDnsCache()
+            val listDef = AdBlockFilterPresets.findById(listId)
+            val listName = listDef?.name
+                ?: repository.customAdBlockLists.value.firstOrNull { it.id == listId }?.name
+                ?: listId
+            val needsDownload = enabled &&
+                listDef?.isBuiltIn != true &&
+                (AdBlockEngine.stats.value.loadedListCounts[listId] ?: 0) == 0
+            actionState.update {
+                it.copy(
+                    snackbarMessage = when {
+                        needsDownload -> "$listName etkinleştirildi; kurallar arka planda indiriliyor…"
+                        enabled -> "$listName etkinleştirildi."
+                        else -> "$listName devre dışı bırakıldı."
+                    }
+                )
+            }
+            if (needsDownload && listDef != null) {
+                updateSingleAdBlockFilterList(listDef)
+            }
+        }
+    }
+
+    fun updateAdBlockFilterLists() {
+        if (actionState.value.isUpdatingAdBlockLists) return
+        viewModelScope.launch {
+            actionState.update {
+                it.copy(
+                    isUpdatingAdBlockLists = true,
+                    adBlockUpdateProgress = null
+                )
+            }
+            val result = AdBlockEngine.downloadAndUpdateLists(
+                context = getApplication(),
+                enabled = repository.adBlockEnabled.value,
+                enabledListIds = repository.enabledAdBlockListIds.value,
+                whitelist = repository.adBlockWhitelist.value,
+                customBlocklist = repository.adBlockCustomBlocklist.value,
+                customLists = repository.customAdBlockLists.value,
+                onProgress = { progress ->
+                    actionState.update { it.copy(adBlockUpdateProgress = progress) }
+                }
+            )
+            GoodTunnelVpnService.clearActiveDnsCache()
+            val msg = when {
+                result.failedListNames.isEmpty() && result.updatedCount > 0 ->
+                    "${result.updatedCount} filtre listesi güncellendi (Toplam ${result.totalActiveRules} kural)."
+                result.updatedCount > 0 ->
+                    "${result.updatedCount} liste güncellendi, başarısız: ${result.failedListNames.joinToString(", ")}"
+                result.failedListNames.isNotEmpty() ->
+                    "Filtre listeleri indirilemedi (${result.failedListNames.joinToString(", ")}). İnternet bağlantısını kontrol edin."
+                else ->
+                    "Tüm seçili koruma kuralları güncel (${result.totalActiveRules} kural)."
+            }
+            actionState.update {
+                it.copy(
+                    isUpdatingAdBlockLists = false,
+                    adBlockUpdateProgress = null,
+                    snackbarMessage = msg
+                )
+            }
+        }
+    }
+
+    private suspend fun downloadMissingAdBlockListsOnly() {
+        if (actionState.value.isUpdatingAdBlockLists) return
+        val loaded = AdBlockEngine.stats.value.loadedListCounts
+        val enabledIds = repository.enabledAdBlockListIds.value
+        val allRemote = AdBlockFilterPresets.REMOTE_LISTS +
+            repository.customAdBlockLists.value.map(AdBlockFilterPresets::toFilterList)
+        val missingLists = allRemote.filter { it.id in enabledIds && (loaded[it.id] ?: 0) == 0 }
+        if (missingLists.isEmpty()) return
+
+        actionState.update {
+            it.copy(
+                isUpdatingAdBlockLists = true,
+                adBlockUpdateProgress = AdBlockUpdateProgress(missingLists.first().name, 0, missingLists.size)
+            )
+        }
+        var okCount = 0
+        val failed = mutableListOf<String>()
+        missingLists.forEachIndexed { idx, list ->
+            actionState.update {
+                it.copy(adBlockUpdateProgress = AdBlockUpdateProgress(list.name, idx, missingLists.size))
+            }
+            val ok = AdBlockEngine.downloadSingleList(
+                context = getApplication(),
+                list = list,
+                enabled = repository.adBlockEnabled.value,
+                enabledListIds = repository.enabledAdBlockListIds.value,
+                whitelist = repository.adBlockWhitelist.value,
+                customBlocklist = repository.adBlockCustomBlocklist.value,
+                customLists = repository.customAdBlockLists.value
+            )
+            if (ok) okCount++ else failed.add(list.name)
+            actionState.update {
+                it.copy(adBlockUpdateProgress = AdBlockUpdateProgress(list.name, idx + 1, missingLists.size))
+            }
+        }
+        GoodTunnelVpnService.clearActiveDnsCache()
+        actionState.update {
+            it.copy(
+                isUpdatingAdBlockLists = false,
+                adBlockUpdateProgress = null,
+                snackbarMessage = if (okCount > 0) {
+                    "$okCount filtre listesi indirildi (${AdBlockEngine.stats.value.activeRuleCount} kural aktif)."
+                } else if (failed.isNotEmpty()) {
+                    "Listeler indirilemedi: ${failed.joinToString(", ")}"
+                } else {
+                    it.snackbarMessage
+                }
+            )
+        }
+    }
+
+    private fun hasMissingRemoteAdBlockLists(): Boolean {
+        val loaded = AdBlockEngine.stats.value.loadedListCounts
+        val enabledIds = repository.enabledAdBlockListIds.value
+        val allRemoteIds = AdBlockFilterPresets.REMOTE_LISTS.map { it.id } +
+            repository.customAdBlockLists.value.map { it.id }
+        return allRemoteIds.any { it in enabledIds && (loaded[it] ?: 0) == 0 }
+    }
+
+    fun updateSingleAdBlockFilterList(list: AdBlockFilterList) {
+        if (list.isBuiltIn || actionState.value.updatingSingleListId != null) return
+        viewModelScope.launch {
+            actionState.update { it.copy(updatingSingleListId = list.id) }
+            val ok = AdBlockEngine.downloadSingleList(
+                context = getApplication(),
+                list = list,
+                enabled = repository.adBlockEnabled.value,
+                enabledListIds = repository.enabledAdBlockListIds.value,
+                whitelist = repository.adBlockWhitelist.value,
+                customBlocklist = repository.adBlockCustomBlocklist.value,
+                customLists = repository.customAdBlockLists.value
+            )
+            GoodTunnelVpnService.clearActiveDnsCache()
+            val refreshedDomains = if (ok && actionState.value.inspectedFilterList?.id == list.id) {
+                AdBlockEngine.loadFilterListDomains(getApplication(), list.id)
+            } else {
+                null
+            }
+            actionState.update { state ->
+                state.copy(
+                    updatingSingleListId = null,
+                    inspectedFilterDomains = refreshedDomains ?: state.inspectedFilterDomains,
+                    snackbarMessage = if (ok) {
+                        val count = AdBlockEngine.stats.value.loadedListCounts[list.id] ?: 0
+                        "${list.name} güncellendi ($count kural)."
+                    } else {
+                        "${list.name} indirilemedi. İnternet bağlantısını kontrol edin."
+                    }
+                )
+            }
+        }
+    }
+
+    fun inspectAdBlockFilterList(list: AdBlockFilterList) {
+        viewModelScope.launch {
+            actionState.update {
+                it.copy(
+                    inspectedFilterList = list,
+                    inspectedFilterDomains = emptyList(),
+                    isLoadingInspectedFilter = true
+                )
+            }
+            val domains = AdBlockEngine.loadFilterListDomains(getApplication(), list.id)
+            actionState.update { state ->
+                if (state.inspectedFilterList?.id == list.id) {
+                    state.copy(
+                        inspectedFilterDomains = domains,
+                        isLoadingInspectedFilter = false
+                    )
+                } else {
+                    state.copy(isLoadingInspectedFilter = false)
+                }
+            }
+        }
+    }
+
+    fun dismissInspectedFilterList() {
+        actionState.update {
+            it.copy(
+                inspectedFilterList = null,
+                inspectedFilterDomains = emptyList(),
+                isLoadingInspectedFilter = false
+            )
+        }
+    }
+
+    fun addCustomAdBlockList(name: String, rawUrl: String) {
+        viewModelScope.launch {
+            repository.addCustomAdBlockList(name, rawUrl)
+                .onSuccess { created ->
+                    val asFilterList = AdBlockFilterPresets.toFilterList(created)
+                    actionState.update { it.copy(updatingSingleListId = created.id) }
+                    val ok = AdBlockEngine.downloadSingleList(
+                        context = getApplication(),
+                        list = asFilterList,
+                        enabled = repository.adBlockEnabled.value,
+                        enabledListIds = repository.enabledAdBlockListIds.value,
+                        whitelist = repository.adBlockWhitelist.value,
+                        customBlocklist = repository.adBlockCustomBlocklist.value,
+                        customLists = repository.customAdBlockLists.value
+                    )
+                    if (!ok) {
+                        syncAdBlockEngine()
+                    }
+                    GoodTunnelVpnService.clearActiveDnsCache()
+                    actionState.update {
+                        it.copy(
+                            updatingSingleListId = null,
+                            snackbarMessage = if (ok) {
+                                "${created.name} eklendi ve indirildi."
+                            } else {
+                                "${created.name} eklendi (kuralları indirmek için yenileyin)."
+                            }
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    actionState.update {
+                        it.copy(snackbarMessage = err.localizedMessage ?: "Özel liste eklenemedi.")
+                    }
+                }
+        }
+    }
+
+    fun removeCustomAdBlockList(listId: String) {
+        viewModelScope.launch {
+            repository.removeCustomAdBlockList(listId)
+            AdBlockEngine.deleteCachedListFile(getApplication(), listId)
+            syncAdBlockEngine()
+            GoodTunnelVpnService.clearActiveDnsCache()
+            actionState.update {
+                it.copy(snackbarMessage = "Özel filtre listesi kaldırıldı.")
+            }
+        }
+    }
+
+    fun addAdBlockWhitelistDomain(rawDomain: String) {
+        val normalized = AdBlockRuleParser.normalizeDomain(rawDomain)
+        if (normalized == null) {
+            actionState.update {
+                it.copy(snackbarMessage = "Geçerli bir alan adı girin (ör. analytics.google.com).")
+            }
+            return
+        }
+        viewModelScope.launch {
+            val added = repository.addAdBlockWhitelistDomain(normalized)
+            if (added) {
+                syncAdBlockFast()
+                GoodTunnelVpnService.clearActiveDnsCache()
+                refreshDomainCheckIfNeeded()
+                actionState.update {
+                    it.copy(snackbarMessage = "$normalized izin verilenlere eklendi.")
+                }
+            } else {
+                actionState.update {
+                    it.copy(snackbarMessage = "$normalized zaten izin listesinde.")
+                }
+            }
+        }
+    }
+
+    fun removeAdBlockWhitelistDomain(domain: String) {
+        viewModelScope.launch {
+            repository.removeAdBlockWhitelistDomain(domain)
+            syncAdBlockFast()
+            GoodTunnelVpnService.clearActiveDnsCache()
+            refreshDomainCheckIfNeeded()
+            actionState.update {
+                it.copy(snackbarMessage = "$domain izin listesinden kaldırıldı.")
+            }
+        }
+    }
+
+    fun addAdBlockBlacklistDomain(rawDomain: String) {
+        val normalized = AdBlockRuleParser.normalizeDomain(rawDomain)
+        if (normalized == null) {
+            actionState.update {
+                it.copy(snackbarMessage = "Geçerli bir alan adı girin (ör. ads.ornek.com).")
+            }
+            return
+        }
+        viewModelScope.launch {
+            val added = repository.addAdBlockCustomBlocklistDomain(normalized)
+            if (added) {
+                syncAdBlockFast()
+                GoodTunnelVpnService.clearActiveDnsCache()
+                refreshDomainCheckIfNeeded()
+                actionState.update {
+                    it.copy(snackbarMessage = "$normalized özel engelleme listesine eklendi.")
+                }
+            } else {
+                actionState.update {
+                    it.copy(snackbarMessage = "$normalized zaten özel engelleme listesinde.")
+                }
+            }
+        }
+    }
+
+    fun removeAdBlockBlacklistDomain(domain: String) {
+        viewModelScope.launch {
+            repository.removeAdBlockCustomBlocklistDomain(domain)
+            syncAdBlockFast()
+            GoodTunnelVpnService.clearActiveDnsCache()
+            refreshDomainCheckIfNeeded()
+            actionState.update {
+                it.copy(snackbarMessage = "$domain özel engelleme listesinden kaldırıldı.")
+            }
+        }
+    }
+
+    fun checkDomainAdBlockStatus(rawDomain: String) {
+        val explanation = AdBlockEngine.explainDomain(rawDomain)
+        actionState.update { it.copy(domainCheckResult = explanation) }
+    }
+
+    fun clearDomainCheckStatus() {
+        actionState.update { it.copy(domainCheckResult = null) }
+    }
+
+    fun addAdBlockRulesBatch(rawText: String, isWhitelist: Boolean) {
+        val tokens = rawText
+            .split('\n', ',', ';', ' ')
+            .mapNotNull { AdBlockRuleParser.normalizeDomain(it) }
+            .distinct()
+        if (tokens.isEmpty()) {
+            actionState.update {
+                it.copy(snackbarMessage = "Geçerli bir alan adı bulunamadı.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            val addedCount = if (isWhitelist) {
+                repository.addAdBlockWhitelistBatch(tokens)
+            } else {
+                repository.addAdBlockBlacklistBatch(tokens)
+            }
+            if (addedCount > 0) {
+                syncAdBlockFast()
+                GoodTunnelVpnService.clearActiveDnsCache()
+                refreshDomainCheckIfNeeded()
+            }
+            val listLabel = if (isWhitelist) "izin listesine" else "özel engelleme listesine"
+            actionState.update {
+                it.copy(
+                    snackbarMessage = if (addedCount > 0) {
+                        "$addedCount alan adı $listLabel eklendi."
+                    } else {
+                        "Girilen alan adlarının tamamı zaten listede."
+                    }
+                )
+            }
+        }
+    }
+
+    fun exportAdBlockRulesText(isWhitelist: Boolean): String {
+        val list = if (isWhitelist) repository.adBlockWhitelist.value else repository.adBlockCustomBlocklist.value
+        return list.joinToString("\n")
+    }
+
+    fun resetAdBlockStats() {
+        AdBlockEngine.resetBlockedCount()
+        actionState.update {
+            it.copy(snackbarMessage = "Engelleme sayacı sıfırlandı.")
+        }
+    }
+
+    private fun syncAdBlockFast() {
+        AdBlockEngine.updateFastState(
+            enabled = repository.adBlockEnabled.value,
+            whitelist = repository.adBlockWhitelist.value,
+            customBlocklist = repository.adBlockCustomBlocklist.value
+        )
+    }
+
+    private fun refreshDomainCheckIfNeeded() {
+        val existing = actionState.value.domainCheckResult ?: return
+        actionState.update {
+            it.copy(domainCheckResult = AdBlockEngine.explainDomain(existing.domain))
+        }
+    }
+
+    private suspend fun syncAdBlockEngine() {
+        AdBlockEngine.updateConfig(
+            context = getApplication(),
+            enabled = repository.adBlockEnabled.value,
+            enabledListIds = repository.enabledAdBlockListIds.value,
+            whitelist = repository.adBlockWhitelist.value,
+            customBlocklist = repository.adBlockCustomBlocklist.value,
+            customLists = repository.customAdBlockLists.value
+        )
     }
 
     fun addDisallowedPackage(rawPackageName: String) {
@@ -721,6 +1445,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val targets = SmartProfileSelector.defaultTargets(repository.customTestDomains.value)
         val dohPreset = DohPreset.fromId(repository.selectedDnsPresetId.value)
+        val customDohUrl = if (dohPreset == DohPreset.CUSTOM) {
+            repository.customDohUrl.value.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
         val connectedVpn = currentVpn as? VpnState.Connected
         val isDifferentActiveProfile = connectedVpn != null && connectedVpn.profileId != profile.id
         val displayProfileName = if (isDifferentActiveProfile && connectedVpn != null) {
@@ -747,7 +1476,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         selector.runTargetSuite(
                             targets = targets,
                             socksProxyPort = GoodTunnelVpnService.SOCKS_PORT,
-                            dohPreset = dohPreset
+                            dohPreset = dohPreset,
+                            customDohUrl = customDohUrl
                         )
                     }
                     val okCount = targetResults.count { it.reachable }
@@ -786,7 +1516,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             selector.evaluateProfileWithTemporaryProxy(
                                 profile = profile,
                                 targets = targets,
-                                dohPreset = dohPreset
+                                dohPreset = dohPreset,
+                                customDohUrl = customDohUrl
                             )
                         }
                     }
@@ -900,6 +1631,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val targets = SmartProfileSelector.defaultTargets(repository.customTestDomains.value)
         val dohPreset = DohPreset.fromId(repository.selectedDnsPresetId.value)
+        val customDohUrl = if (dohPreset == DohPreset.CUSTOM) {
+            repository.customDohUrl.value.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
         actionState.update {
             it.copy(
                 isScanningAllProfiles = true,
@@ -948,6 +1684,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             profiles = profiles,
                             targets = targets,
                             dohPreset = dohPreset,
+                            customDohUrl = customDohUrl,
                             onProgress = { progress ->
                                 val sorted = sortEvaluations(progress.completedEvaluations)
                                 actionState.update { state ->
@@ -1082,6 +1819,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val isVpnActive = VpnStateHolder.state.value is VpnState.Connected
         val socksProxyPort = if (isVpnActive) GoodTunnelVpnService.SOCKS_PORT else null
         val dohPreset = DohPreset.fromId(repository.selectedDnsPresetId.value)
+        val customDohUrl = if (dohPreset == DohPreset.CUSTOM) {
+            repository.customDohUrl.value.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
 
         actionState.update { it.copy(isLeakTestRunning = true) }
 
@@ -1090,7 +1832,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val result = leakTestEngine.runLeakTest(
                     isVpnActive = isVpnActive,
                     socksProxyPort = socksProxyPort,
-                    dohPreset = dohPreset
+                    dohPreset = dohPreset,
+                    customDohUrl = customDohUrl
                 )
                 actionState.update {
                     it.copy(

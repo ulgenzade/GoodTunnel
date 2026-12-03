@@ -14,6 +14,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
+import java.net.URI
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 import kotlinx.coroutines.CancellationException
@@ -58,10 +59,12 @@ class LeakTestEngine {
     suspend fun runLeakTest(
         isVpnActive: Boolean,
         socksProxyPort: Int?,
-        dohPreset: DohPreset = DohPreset.CLOUDFLARE
+        dohPreset: DohPreset = DohPreset.CLOUDFLARE,
+        customDohUrl: String? = null
     ): LeakTestResult = withContext(Dispatchers.IO) {
         coroutineScope {
-            val dohDeferred = async { runDohCheck(dohPreset) }
+            val normalizedCustomUrl = customDohUrl?.trim()?.takeIf { it.isNotEmpty() }
+            val dohDeferred = async { runDohCheck(dohPreset, normalizedCustomUrl) }
             val ipv6Deferred = async { runIpv6LeakCheck(isVpnActive) }
             val tunnelDeferred = async { runTunnelCheck(isVpnActive, socksProxyPort) }
 
@@ -98,14 +101,24 @@ class LeakTestEngine {
         }
     }
 
-    private suspend fun runDohCheck(dohPreset: DohPreset): LeakTestItem {
+    private suspend fun runDohCheck(
+        dohPreset: DohPreset,
+        customDohUrl: String? = null
+    ): LeakTestItem {
         val startedNs = System.nanoTime()
+        val label = if (!customDohUrl.isNullOrBlank()) {
+            val host = runCatching { URI(customDohUrl).host }.getOrNull().orEmpty()
+            if (host.isNotBlank()) "Özel DNS ($host)" else dohPreset.displayName
+        } else {
+            dohPreset.displayName
+        }
         return try {
             val result = DohResolver.resolveHost(
                 hostname = DOH_TEST_DOMAIN,
                 preset = dohPreset,
                 recordType = DNS_TYPE_A,
-                timeoutMs = DOH_TIMEOUT_MS
+                timeoutMs = DOH_TIMEOUT_MS,
+                customEndpointUrl = customDohUrl
             )
             val latencyMs = elapsedMs(startedNs)
             val ips = result.getOrElse { throw it }
@@ -114,14 +127,14 @@ class LeakTestEngine {
                 LeakTestItem(
                     title = TITLE_DOH,
                     passed = true,
-                    summary = "${dohPreset.displayName} doğrulandı ($latencyMs ms)",
+                    summary = "$label doğrulandı ($latencyMs ms)",
                     detail = "$DOH_TEST_DOMAIN -> ${maskIpAddress(validIpv4)} (${ips.size} kayıt, $latencyMs ms)"
                 )
             } else {
                 LeakTestItem(
                     title = TITLE_DOH,
                     passed = false,
-                    summary = "${dohPreset.displayName} geçerli IPv4 döndürmedi",
+                    summary = "$label geçerli IPv4 döndürmedi",
                     detail = "Dönen kayıt sayısı: ${ips.size} ($latencyMs ms)"
                 )
             }
@@ -132,7 +145,7 @@ class LeakTestEngine {
             LeakTestItem(
                 title = TITLE_DOH,
                 passed = false,
-                summary = "${dohPreset.displayName} erişilemedi",
+                summary = "$label erişilemedi",
                 detail = "${t.javaClass.simpleName}: ${t.message ?: "DoH sorgusu başarısız"} ($latencyMs ms)"
             )
         }

@@ -1,5 +1,8 @@
 package com.goodtunnel.app.dns
 
+import com.goodtunnel.app.adblock.AdBlockEngine
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -29,6 +32,7 @@ data class LiveDnsEntry(
     val cached: Boolean,
     val success: Boolean,
     val presetName: String,
+    val blocked: Boolean = false,
     val timestampMs: Long = System.currentTimeMillis()
 )
 
@@ -133,6 +137,10 @@ class LocalDohProxy {
     fun updateConfig(preset: DohPreset, customEndpointUrl: String? = null) {
         val normalizedUrl = customEndpointUrl?.trim()?.takeIf { it.isNotEmpty() }
         activeConfig = Config(preset, normalizedUrl)
+        clearCache()
+    }
+
+    fun clearCache() {
         synchronized(cacheLock) {
             cache.clear()
         }
@@ -165,6 +173,30 @@ class LocalDohProxy {
         val startNanos = System.nanoTime()
         val config = activeConfig
         val domain = parseQueryDomain(query) ?: "unknown"
+        if (domain != "unknown") {
+            AdBlockEngine.recordDnsQuery()
+        }
+
+        if (domain != "unknown" && AdBlockEngine.shouldBlock(domain)) {
+            val blockedReply = buildBlockedDnsResponse(query)
+            if (blockedReply != null) {
+                sendUdpReply(boundSocket, blockedReply, clientAddr)
+                AdBlockEngine.recordBlocked(domain)
+                val latencyMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L)
+                LiveDnsMonitor.record(
+                    LiveDnsEntry(
+                        domain = domain,
+                        latencyMs = latencyMs,
+                        cached = false,
+                        success = true,
+                        presetName = "AdBlock",
+                        blocked = true
+                    )
+                )
+                return
+            }
+        }
+
         val cacheKey = buildCacheKey(query, domain)
 
         if (cacheKey != null) {
@@ -275,14 +307,13 @@ class LocalDohProxy {
             require(dnsQuery.size in DNS_HEADER_BYTES..MAX_DOH_WIRE_BYTES) {
                 "Geçersiz DNS sorgu boyutu"
             }
-            val parsedUrl = URL(endpointUrl)
-            require(parsedUrl.protocol.equals("https", ignoreCase = true)) {
-                "Yalnızca HTTPS DoH uç noktaları desteklenir"
-            }
+            val validEndpoint = DohResolver.validateCustomDohUrl(endpointUrl).getOrThrow()
+            val parsedUrl = URL(validEndpoint)
             val connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
+                instanceFollowRedirects = false
                 doOutput = true
                 useCaches = false
                 setRequestProperty("Content-Type", "application/dns-message")
@@ -354,6 +385,82 @@ class LocalDohProxy {
         private const val DOH_TIMEOUT_MS = 3500
         private const val MAX_COMPRESSION_JUMPS = 16
         private const val MAX_DOMAIN_LENGTH = 255
+        private const val DNS_TYPE_A = 1
+        private const val DNS_TYPE_AAAA = 28
+        private const val DNS_CLASS_IN = 1
+        private const val BLOCKED_RECORD_TTL_SECONDS = 60
+
+        /**
+         * Reklam engelleyici tarafından engellenen alan adı için RFC 1035 uyumlu yerel DNS yanıtı oluşturur.
+         * A sorgularına `0.0.0.0`, AAAA sorgularına `::` ve diğer tiplere `NXDOMAIN (RCODE=3)` döner.
+         */
+        internal fun buildBlockedDnsResponse(query: ByteArray): ByteArray? {
+            if (query.size < DNS_HEADER_BYTES) return null
+            val qdCount = ((query[4].toInt() and 0xFF) shl 8) or (query[5].toInt() and 0xFF)
+            if (qdCount != 1) return null
+
+            var offset = DNS_HEADER_BYTES
+            var jumps = 0
+            while (offset < query.size) {
+                val len = query[offset].toInt() and 0xFF
+                if (len == 0) {
+                    offset++
+                    break
+                }
+                if ((len and 0xC0) == 0xC0) {
+                    if (offset + 1 >= query.size) return null
+                    offset += 2
+                    if (++jumps > MAX_COMPRESSION_JUMPS) return null
+                    break
+                }
+                if ((len and 0xC0) != 0) return null
+                offset += 1 + len
+                if (offset > query.size) return null
+            }
+
+            if (offset + 4 > query.size) return null
+            val questionEndOffset = offset + 4
+            val qtype = ((query[offset].toInt() and 0xFF) shl 8) or (query[offset + 1].toInt() and 0xFF)
+            val qclass = ((query[offset + 2].toInt() and 0xFF) shl 8) or (query[offset + 3].toInt() and 0xFF)
+
+            val rdBit = query[2].toInt() and 0x01
+            val baos = ByteArrayOutputStream(questionEndOffset + 32)
+            val dos = DataOutputStream(baos)
+
+            // Transaction ID
+            dos.writeByte(query[0].toInt() and 0xFF)
+            dos.writeByte(query[1].toInt() and 0xFF)
+
+            val hasNullIpAnswer = qclass == DNS_CLASS_IN && (qtype == DNS_TYPE_A || qtype == DNS_TYPE_AAAA)
+            // QR=1 (Response), RD korunur; RA=1, A/AAAA dışı tiplerde RCODE=3 (NXDOMAIN)
+            dos.writeByte(0x80 or rdBit)
+            dos.writeByte(if (hasNullIpAnswer) 0x80 else 0x83)
+
+            dos.writeShort(1) // QDCOUNT
+            dos.writeShort(if (hasNullIpAnswer) 1 else 0) // ANCOUNT
+            dos.writeShort(0) // NSCOUNT
+            dos.writeShort(0) // ARCOUNT
+
+            // Orijinal Question bölümünü kopyala
+            dos.write(query, DNS_HEADER_BYTES, questionEndOffset - DNS_HEADER_BYTES)
+
+            if (hasNullIpAnswer) {
+                dos.writeShort(0xC00C) // Question QNAME işaretçisi (offset 12)
+                dos.writeShort(qtype)
+                dos.writeShort(DNS_CLASS_IN)
+                dos.writeInt(BLOCKED_RECORD_TTL_SECONDS)
+                if (qtype == DNS_TYPE_A) {
+                    dos.writeShort(4)
+                    dos.write(byteArrayOf(0, 0, 0, 0))
+                } else {
+                    dos.writeShort(16)
+                    dos.write(ByteArray(16))
+                }
+            }
+
+            dos.flush()
+            return baos.toByteArray()
+        }
 
         /**
          * DNS wire formatındaki ilk sorudan sorgulanan alan adını sınır kontrollü ve

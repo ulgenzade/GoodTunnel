@@ -18,10 +18,13 @@ import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import com.goodtunnel.app.MainActivity
 import com.goodtunnel.app.R
+import com.goodtunnel.app.adblock.AdBlockEngine
 import com.goodtunnel.app.diagnostics.DiagnosticCategory
 import com.goodtunnel.app.diagnostics.DiagnosticLevel
 import com.goodtunnel.app.dns.DohPreset
+import com.goodtunnel.app.dns.DohResolver
 import com.goodtunnel.app.dns.LocalDohProxy
+import java.net.URI
 import com.goodtunnel.app.nativebridge.NativeEngineBridge
 import com.goodtunnel.app.nativebridge.SocketProtector
 import com.goodtunnel.app.profile.DpiProfile
@@ -237,6 +240,15 @@ class GoodTunnelVpnService : VpnService() {
             return@withLock
         }
 
+        AdBlockEngine.initialize(
+            context = applicationContext,
+            enabled = profileRepository.adBlockEnabled.value,
+            enabledListIds = profileRepository.enabledAdBlockListIds.value,
+            whitelist = profileRepository.adBlockWhitelist.value,
+            customBlocklist = profileRepository.adBlockCustomBlocklist.value,
+            customLists = profileRepository.customAdBlockLists.value
+        )
+
         val targetProfileId = requestedProfileId ?: profileRepository.selectedProfileId.value
         val profile = profiles.firstOrNull { it.id == targetProfileId } ?: profiles.firstOrNull()
         if (profile == null) {
@@ -438,19 +450,13 @@ class GoodTunnelVpnService : VpnService() {
     private fun resolveEffectiveDns(profile: DpiProfile, requestedDnsId: String?): EffectiveDnsConfig {
         if (!requestedDnsId.isNullOrBlank()) {
             val preset = DohPreset.fromId(requestedDnsId)
-            return EffectiveDnsConfig(
-                preset = preset,
-                customEndpointUrl = null,
-                bootstrapIp = null,
-                enableDoh = true,
-                displayLabel = preset.displayName
-            )
+            return buildPresetDnsConfig(preset)
         }
 
         if (profileRepository.useProfileDns.value) {
             val matchedPreset = DohPreset.entries.firstOrNull {
                 it.id.equals(profile.dns.server, ignoreCase = true) ||
-                    it.dohUrl.equals(profile.dns.endpoint, ignoreCase = true)
+                    (it.dohUrl.isNotBlank() && it.dohUrl.equals(profile.dns.endpoint, ignoreCase = true))
             } ?: DohPreset.fromId(profile.dns.server)
 
             val endpoint = profile.dns.endpoint.trim()
@@ -478,12 +484,39 @@ class GoodTunnelVpnService : VpnService() {
             profileRepository.selectedDnsPresetId.value.takeIf { it.isNotBlank() }
                 ?: profile.dns.server
         )
+        return buildPresetDnsConfig(globalPreset)
+    }
+
+    private fun buildPresetDnsConfig(preset: DohPreset): EffectiveDnsConfig {
+        if (preset == DohPreset.CUSTOM) {
+            val validUrl = DohResolver.validateCustomDohUrl(profileRepository.customDohUrl.value).getOrNull()
+            if (validUrl != null) {
+                val bootstrapIp = DohResolver.validateBootstrapIp(profileRepository.customDohBootstrapIp.value)
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                val host = runCatching { URI(validUrl).host }.getOrNull().orEmpty().ifBlank { "Özel DoH" }
+                return EffectiveDnsConfig(
+                    preset = DohPreset.CUSTOM,
+                    customEndpointUrl = validUrl,
+                    bootstrapIp = bootstrapIp,
+                    enableDoh = true,
+                    displayLabel = "Özel DNS ($host)"
+                )
+            }
+            return EffectiveDnsConfig(
+                preset = DohPreset.CLOUDFLARE,
+                customEndpointUrl = null,
+                bootstrapIp = null,
+                enableDoh = true,
+                displayLabel = DohPreset.CLOUDFLARE.displayName
+            )
+        }
         return EffectiveDnsConfig(
-            preset = globalPreset,
+            preset = preset,
             customEndpointUrl = null,
             bootstrapIp = null,
             enableDoh = true,
-            displayLabel = globalPreset.displayName
+            displayLabel = preset.displayName
         )
     }
 
@@ -929,6 +962,34 @@ class GoodTunnelVpnService : VpnService() {
             } catch (_: IllegalStateException) {
                 // Android 8+ arka plan servis kısıtlaması durumunda güvenli şekilde yoksay.
             }
+        }
+
+        fun updateActiveDnsIfRunning(
+            preset: DohPreset,
+            customEndpointUrl: String? = null,
+            displayLabel: String? = null
+        ) {
+            val instance = activeServiceInstance ?: return
+            instance.localDohProxy.updateConfig(preset, customEndpointUrl)
+
+            val resolvedLabel = displayLabel?.takeIf { it.isNotBlank() }
+                ?: if (preset == DohPreset.CUSTOM && !customEndpointUrl.isNullOrBlank()) {
+                    val host = runCatching { URI(customEndpointUrl).host }.getOrNull().orEmpty()
+                    if (host.isNotBlank()) "Özel DNS ($host)" else preset.displayName
+                } else {
+                    preset.displayName
+                }
+
+            val current = VpnStateHolder.state.value as? VpnState.Connected ?: return
+            instance.updateVpnState(current.copy(activeDns = resolvedLabel))
+            instance.promoteToForeground(
+                title = instance.getString(R.string.vpn_notification_title_connected),
+                text = instance.getString(R.string.vpn_notification_text_connected, current.profileName, resolvedLabel)
+            )
+        }
+
+        fun clearActiveDnsCache() {
+            activeServiceInstance?.localDohProxy?.clearCache()
         }
     }
 }

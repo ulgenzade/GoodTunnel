@@ -38,8 +38,10 @@ object EncryptedStorage {
         val key = getOrCreateSecretKey()
         val content = if (key != null) {
             encryptWithKey(plainText, key)
-        } else {
+        } else if (isJvmUnitTestEnvironment()) {
             plainText
+        } else {
+            throw IllegalStateException("Android Keystore anahtarı alınamadı; şifresiz yazım reddedildi.")
         }
         file.writeText(content, Charsets.UTF_8)
     }
@@ -99,18 +101,33 @@ object EncryptedStorage {
     }
 
     private fun getOrCreateSecretKey(): SecretKey? {
-        return try {
-            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            (keyStore.getKey(KEY_ALIAS, null) as? SecretKey) ?: generateKeyStoreKey()
-        } catch (_: KeyStoreException) {
-            null
-        } catch (_: NoSuchProviderException) {
-            null
-        } catch (_: NoSuchAlgorithmException) {
-            null
-        } catch (e: RuntimeException) {
-            if (isUnitTestStubException(e)) null else throw e
+        repeat(2) { attempt ->
+            try {
+                val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+                return (keyStore.getKey(KEY_ALIAS, null) as? SecretKey) ?: generateKeyStoreKey()
+            } catch (_: NoSuchProviderException) {
+                return null
+            } catch (_: NoSuchAlgorithmException) {
+                return null
+            } catch (e: KeyStoreException) {
+                if (isJvmUnitTestEnvironment() || attempt == 1) {
+                    return if (isJvmUnitTestEnvironment()) null else throw e
+                }
+            } catch (e: RuntimeException) {
+                if (isUnitTestStubException(e) || isJvmUnitTestEnvironment()) return null
+                if (attempt == 1) throw e
+            }
         }
+        return null
+    }
+
+    private fun isJvmUnitTestEnvironment(): Boolean {
+        val runtime = System.getProperty("java.runtime.name").orEmpty()
+        val vm = System.getProperty("java.vm.name").orEmpty()
+        val isAndroidRuntime = runtime.contains("Android", ignoreCase = true) ||
+            vm.contains("Dalvik", ignoreCase = true) ||
+            vm.contains("ART", ignoreCase = true)
+        return !isAndroidRuntime
     }
 
     private fun generateKeyStoreKey(): SecretKey {
