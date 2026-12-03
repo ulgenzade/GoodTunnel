@@ -4,6 +4,29 @@ Bu belgede GoodTunnel sürümlerinde eklenen yeni özellikler, iyileştirmeler v
 
 ---
 
+## [2.1.0] - 2026-12-03
+
+### Baştan Yenilenen Reklam Engelleyici
+- **Doğrulanmış Filtre Listeleri ve Modüller:** uBlock Origin, AdGuard ve EasyList/EasyPrivacy filtre listeleri, 5 çevrimdışı yerleşik koruma modülü ve özel HTTPS liste desteği.
+- **Tek Dokunuşla Koruma Seviyeleri:** Hafif, Dengeli ve Maksimum Gizlilik hazır profilleri ile hızlı yapılandırma.
+- **Geçici Duraklatma ve Tam Ekran Yönetim:** 5 veya 15 dakikalık otomatik geri sayımlı duraklatma kısayolları ve tam ekran 4 sekmeli yönetim arayüzü.
+
+### İstatistikler, Alan Adı Testi ve Hızlı Kurallar
+- **Kalıcı Engelleme İstatistikleri:** Oturumlar arası saklanan engelleme sayacı, engelleme oranı (%) ve en çok engellenen 5 alan adı özeti.
+- **Anlık Alan Adı Testi ve Günlükte Arama:** Bir alan adının hangi liste veya kural tarafından engellendiğini anında sorgulama ve Canlı DNS günlüğünde arama.
+- **Otomatik İlk İndirme ve Toplu Kurallar:** İlk açılışta aktif listelerin ilerleme çubuğuyla otomatik indirilmesi, toplu kural ekleme ve panoya kopyala/yapıştır yedekleme.
+
+### Özel Şifreli DNS (DoH) ve Akıllı Uyarılar
+- **Elle Özel DoH ve Google DNS Desteği:** Özel DoH uç noktası doğrulaması ve Google DNS seçeneği; sızıntı testi ve profil tarayıcısına tam Özel DoH aktarımı.
+- **Android Özel DNS (Private DNS) Uyarısı:** Sistem Özel DNS (DoT) açıkken dahili AdBlock ve canlı monitörün neden devre dışı kaldığını algılayıp kullanıcıyı uyaran akıllı kontrol.
+- **Canlı Durum Senkronizasyonu ve `ciadpi` Rehberi:** VPN açıkken DNS ve QUIC değişikliklerinin ekrana ve bildirime anında yansıması; uygulama içi `ciadpi` parametre rehberi.
+
+### Güvenlik Sıkılaştırmaları ve Performans
+- **Ağ ve Bileşen Güvenliği:** SSRF ve HTTP yönlendirme (`instanceFollowRedirects = false`) koruması, widget işleminin `exported="false"` bileşene taşınması ve güçlendirilmiş yerel şifreleme.
+- **Anlık Kural Güncellemesi:** Whitelist, blacklist ve liste aç/kapa işlemlerinde disk yeniden okunmadan RAM anlık görüntüsünün güncellenmesi.
+
+---
+
 ## [2.0.0] - 2026-12-03
 
 ### Yeni Arayüz ve Görsel Tasarım
