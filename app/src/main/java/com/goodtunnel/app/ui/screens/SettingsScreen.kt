@@ -1,10 +1,13 @@
 package com.goodtunnel.app.ui.screens
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -131,9 +134,11 @@ fun SettingsScreen(
     onApplyBankingGovPreset: () -> Unit = {},
     onApplyGamesShoppingPreset: () -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
+    onOpenWhatsNew: () -> Unit = {},
     onUpdateSavedNetworkProfile: (keyHash: String, profileId: String) -> Unit = { _, _ -> },
     onRenameSavedNetwork: (keyHash: String, newLabel: String) -> Unit = { _, _ -> },
     onRemoveSavedNetwork: (keyHash: String) -> Unit = {},
+    onRefreshActiveNetwork: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -152,10 +157,38 @@ fun SettingsScreen(
     var isIgnoringBatteryOptimizations by remember {
         mutableStateOf(isBatteryOptimizationIgnored(context))
     }
+    var hasLocationPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
     var activeCategory by rememberSaveable { mutableStateOf(SettingsCategory.NETWORK) }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        hasLocationPermission = granted
+        onRefreshActiveNetwork()
+        if (!granted) {
+            onShowMessage("Wi-Fi adını otomatik okumak için konum izni gerekir. Ağ adını manuel de düzenleyebilirsiniz.")
+        }
+    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         isIgnoringBatteryOptimizations = isBatteryOptimizationIgnored(context)
+        hasLocationPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        onRefreshActiveNetwork()
     }
 
     val openJsonFileLauncher = rememberLauncherForActivityResult(
@@ -580,6 +613,47 @@ fun SettingsScreen(
                                             color = connectedGreen,
                                             maxLines = 1
                                         )
+                                    }
+                                }
+
+                                if (!hasLocationPermission || uiState.activeNetworkLabel == "Wi-Fi Ağı") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (!hasLocationPermission) {
+                                                "Wi-Fi adını otomatik görmek için konum izni gerekir."
+                                            } else {
+                                                "Wi-Fi adı okunamadı. Cihaz Konum servisinin açık olduğundan emin olun."
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(
+                                            onClick = {
+                                                if (!hasLocationPermission) {
+                                                    locationPermissionLauncher.launch(
+                                                        arrayOf(
+                                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                                        )
+                                                    )
+                                                } else {
+                                                    onRefreshActiveNetwork()
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = if (!hasLocationPermission) "İzin Ver" else "Yenile",
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        }
                                     }
                                 }
 
@@ -1040,6 +1114,12 @@ fun SettingsScreen(
                                         Text("Güncellemeleri Kontrol Et")
                                     }
                                 }
+                                OutlinedButton(
+                                    onClick = onOpenWhatsNew,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Son Sürüm Notları")
+                                }
                             }
                         }
 
@@ -1141,6 +1221,53 @@ fun SettingsScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (!hasLocationPermission || uiState.activeNetworkLabel == "Wi-Fi Ağı") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (!hasLocationPermission) {
+                                        "Wi-Fi adını otomatik görmek için konum izni gerekir."
+                                    } else {
+                                        "Wi-Fi adı okunamadı. Konum servisi açık mı kontrol edin."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = {
+                                        if (!hasLocationPermission) {
+                                            locationPermissionLauncher.launch(
+                                                arrayOf(
+                                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                                )
+                                            )
+                                        } else {
+                                            onRefreshActiveNetwork()
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = if (!hasLocationPermission) "İzin Ver" else "Yenile",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     if (uiState.savedNetworks.isEmpty()) {
                         Text(
                             text = "Henüz kayıtlı ağ yok. Bir Wi-Fi veya mobil ağda profil seçtiğinizde ya da bağlandığınızda ağ buraya eklenir.",

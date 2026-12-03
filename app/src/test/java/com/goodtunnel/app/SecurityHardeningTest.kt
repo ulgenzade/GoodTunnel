@@ -392,6 +392,11 @@ class SecurityHardeningTest {
         )
         assertTrue(
             AppUpdateManager.isTrustedGithubUrl(
+                AppUpdateManager.GITHUB_CHANGELOG_WEB_URL
+            )
+        )
+        assertTrue(
+            AppUpdateManager.isTrustedGithubUrl(
                 "https://objects.githubusercontent.com/some/file.apk"
             )
         )

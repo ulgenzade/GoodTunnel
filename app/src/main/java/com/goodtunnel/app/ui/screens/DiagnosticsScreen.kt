@@ -32,38 +32,51 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -151,6 +164,7 @@ fun DiagnosticsScreen(
     onSetDefaultSpeedTestProvider: (SpeedTestProvider) -> Unit = {},
     onSelectSpeedTestServer: (SpeedTestServer?) -> Unit = {},
     onRefreshSpeedTestServers: () -> Unit = {},
+    onSearchSpeedTestServers: (String?) -> Unit = {},
     onAddBypassDomain: (String) -> Unit = {},
     focusSection: DiagnosticsSection = DiagnosticsSection.STRATEGY,
     focusSectionTrigger: Int = 0,
@@ -586,7 +600,8 @@ fun DiagnosticsScreen(
                 onSelectProvider = onSelectSpeedTestProvider,
                 onSetDefaultProvider = onSetDefaultSpeedTestProvider,
                 onSelectServer = onSelectSpeedTestServer,
-                onRefreshServers = onRefreshSpeedTestServers
+                onRefreshServers = onRefreshSpeedTestServers,
+                onSearchServers = onSearchSpeedTestServers
             )
         }
             }
@@ -756,7 +771,8 @@ private fun SpeedTestCard(
     onSelectProvider: (SpeedTestProvider) -> Unit = {},
     onSetDefaultProvider: (SpeedTestProvider) -> Unit = {},
     onSelectServer: (SpeedTestServer?) -> Unit = {},
-    onRefreshServers: () -> Unit = {}
+    onRefreshServers: () -> Unit = {},
+    onSearchServers: (String?) -> Unit = {}
 ) {
     var showServerDialog by remember { mutableStateOf(false) }
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -959,8 +975,23 @@ private fun SpeedTestCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val serverSelectorText = when {
+                        selectedServer != null -> {
+                            val loc = selectedServer.location.trim()
+                            val name = selectedServer.name.trim()
+                            val joined = if (loc.isNotEmpty() && !loc.equals(name, ignoreCase = true)) {
+                                "$loc • $name"
+                            } else {
+                                name
+                            }
+                            "Sunucu: $joined"
+                        }
+                        speedTestResult.phase != SpeedTestPhase.IDLE && speedTestResult.serverLabel.isNotBlank() ->
+                            "Sunucu: Otomatik (${speedTestResult.serverLabel})"
+                        else -> "Sunucu: Otomatik (En Yakın)"
+                    }
                     Text(
-                        text = "Sunucu: ${selectedServer?.let { "${it.name} (${it.location})" } ?: "Otomatik (En Yakın)"}",
+                        text = serverSelectorText,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -980,13 +1011,51 @@ private fun SpeedTestCard(
             SpeedometerGauge(
                 mbps = gaugeMbps,
                 phaseLabel = gaugeLabel,
-                serverLabel = speedTestResult.serverLabel,
                 accentColor = if (speedTestResult.phase == SpeedTestPhase.UPLOAD) {
                     MaterialTheme.colorScheme.primary
                 } else {
                     connectedGreen
                 }
             )
+
+            val activeServerText = speedTestResult.serverLabel
+                .takeIf { it.isNotBlank() && speedTestResult.phase != SpeedTestPhase.IDLE }
+            AnimatedVisibility(
+                visible = activeServerText != null,
+                enter = fadeIn(animationSpec = tween(180)) + expandVertically(),
+                exit = fadeOut(animationSpec = tween(140)) + shrinkVertically()
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(connectedGreen)
+                        )
+                        Text(
+                            text = "Test Sunucusu: ${activeServerText.orEmpty()}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
 
             Row(
                 modifier = Modifier
@@ -1089,127 +1158,499 @@ private fun SpeedTestCard(
     }
 
     if (showServerDialog) {
-        AlertDialog(
-            onDismissRequest = { showServerDialog = false },
-            title = {
-                Text(text = "${selectedProvider.displayName} Sunucuları")
+        SpeedTestServerPickerSheet(
+            selectedProvider = selectedProvider,
+            availableServers = availableServers,
+            selectedServer = selectedServer,
+            isLoadingServers = isLoadingServers,
+            connectedGreen = connectedGreen,
+            onSelectServer = { server ->
+                onSelectServer(server)
+                showServerDialog = false
             },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(320.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+            onRefreshServers = onRefreshServers,
+            onSearchServers = onSearchServers,
+            onDismiss = { showServerDialog = false }
+        )
+    }
+}
+
+private val OOKLA_TR_CITY_CHIPS = listOf(
+    "İstanbul", "Ankara", "İzmir", "Bursa", "Antalya", "Adana",
+    "Konya", "Gaziantep", "Samsun", "Trabzon", "Erzurum", "Kayseri",
+    "Mersin", "Eskişehir", "Kocaeli", "Diyarbakır", "Denizli", "Sakarya",
+    "Şanlıurfa", "Malatya", "Muğla", "Hatay", "Tekirdağ", "Balıkesir",
+    "Aydın", "Manisa", "Van", "Sivas", "Elazığ", "Ordu",
+    "Çanakkale", "Kahramanmaraş"
+)
+
+private fun normalizeSearchText(text: String): String {
+    return text.lowercase(Locale("tr", "TR"))
+        .replace('ı', 'i')
+        .replace('ş', 's')
+        .replace('ğ', 'g')
+        .replace('ü', 'u')
+        .replace('ö', 'o')
+        .replace('ç', 'c')
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SpeedTestServerPickerSheet(
+    selectedProvider: SpeedTestProvider,
+    availableServers: List<SpeedTestServer>,
+    selectedServer: SpeedTestServer?,
+    isLoadingServers: Boolean,
+    connectedGreen: Color,
+    onSelectServer: (SpeedTestServer?) -> Unit,
+    onRefreshServers: () -> Unit,
+    onSearchServers: (String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var searchQuery by remember(selectedProvider) { mutableStateOf("") }
+    var selectedCityChip by remember(selectedProvider) { mutableStateOf<String?>(null) }
+    var hasRemoteSearch by remember(selectedProvider) { mutableStateOf(false) }
+
+    LaunchedEffect(searchQuery, selectedProvider, selectedCityChip) {
+        if (selectedProvider != SpeedTestProvider.OOKLA) return@LaunchedEffect
+        if (selectedCityChip != null) return@LaunchedEffect
+        val trimmed = searchQuery.trim()
+        if (trimmed.isEmpty()) {
+            if (hasRemoteSearch) {
+                hasRemoteSearch = false
+                onSearchServers(null)
+            }
+            return@LaunchedEffect
+        }
+        if (trimmed.length >= 2) {
+            delay(450L)
+            hasRemoteSearch = true
+            onSearchServers(normalizeSearchText(trimmed))
+        }
+    }
+
+    val normalizedQuery = remember(searchQuery) { normalizeSearchText(searchQuery.trim()) }
+    val filteredServers = remember(availableServers, normalizedQuery, selectedProvider) {
+        if (selectedProvider == SpeedTestProvider.CLOUDFLARE || normalizedQuery.isEmpty()) {
+            availableServers
+        } else {
+            availableServers.filter { server ->
+                normalizeSearchText(server.name).contains(normalizedQuery) ||
+                    normalizeSearchText(server.location).contains(normalizedQuery) ||
+                    normalizeSearchText(server.host).contains(normalizedQuery)
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = {
+            BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                onSelectServer(null)
-                                showServerDialog = false
-                            }
-                            .padding(vertical = 8.dp, horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = selectedServer == null,
-                            onClick = {
-                                onSelectServer(null)
-                                showServerDialog = false
-                            }
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${selectedProvider.displayName} Sunucuları",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (selectedProvider != SpeedTestProvider.CLOUDFLARE && filteredServers.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
                             Text(
-                                text = "Otomatik (En Yakın)",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "Başlatınca uygun sunucuyu otomatik seçer",
+                                text = "${filteredServers.size}",
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                 style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    if (isLoadingServers) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 12.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Sunucular yükleniyor…", style = MaterialTheme.typography.bodySmall)
+                }
+                IconButton(
+                    onClick = {
+                        val activeCity = selectedCityChip
+                        if (selectedProvider == SpeedTestProvider.OOKLA && activeCity != null) {
+                            onSearchServers(normalizeSearchText(activeCity))
+                        } else if (selectedProvider == SpeedTestProvider.OOKLA && hasRemoteSearch && normalizedQuery.length >= 2) {
+                            onSearchServers(normalizedQuery)
+                        } else {
+                            searchQuery = ""
+                            selectedCityChip = null
+                            hasRemoteSearch = false
+                            onRefreshServers()
                         }
-                    } else if (availableServers.isEmpty()) {
-                        Text(
-                            text = "Sunucu listesi çekilemedi. Otomatik seçim ile test etmeyi deneyin.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(8.dp)
+                    },
+                    enabled = !isLoadingServers
+                ) {
+                    if (isLoadingServers) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
                         )
                     } else {
-                        availableServers.forEach { server ->
-                            val isSelected = selectedServer?.id == server.id
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Sunucuları yenile",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (selectedProvider == SpeedTestProvider.CLOUDFLARE) {
+                val detectedEdge = availableServers.firstOrNull()
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (detectedEdge != null) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        onSelectServer(server)
-                                        showServerDialog = false
-                                    }
-                                    .padding(vertical = 6.dp, horizontal = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                RadioButton(
-                                    selected = isSelected,
-                                    onClick = {
-                                        onSelectServer(server)
-                                        showServerDialog = false
-                                    }
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(connectedGreen)
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = server.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${server.location} • ${server.host}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Text(
+                                    text = "${detectedEdge.location} • ${detectedEdge.name}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
                             }
+                        }
+                        Text(
+                            text = "Cloudflare Anycast ağı, hız testini otomatik olarak en yakın uygun veri merkezine yönlendirir; manuel sunucu seçimi bulunmaz.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                SpeedTestServerOptionCard(
+                    title = "Otomatik (Anycast Edge)",
+                    subtitle = "Cloudflare ağı en yakın veri merkezini otomatik seçer",
+                    locationBadge = "Önerilen",
+                    isSelected = true,
+                    connectedGreen = connectedGreen,
+                    onClick = { onSelectServer(null) }
+                )
+            } else {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    placeholder = {
+                        Text(
+                            text = if (selectedCityChip != null) {
+                                "$selectedCityChip içinde operatör ara..."
+                            } else {
+                                "Şehir veya operatör ara..."
+                            },
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    searchQuery = ""
+                                    if (selectedCityChip == null && hasRemoteSearch) {
+                                        hasRemoteSearch = false
+                                        onSearchServers(null)
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Aramayı temizle",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = connectedGreen,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                    )
+                )
+
+                if (selectedProvider == SpeedTestProvider.OOKLA) {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item(key = "city_all") {
+                            FilterChip(
+                                selected = selectedCityChip == null && searchQuery.isBlank(),
+                                onClick = {
+                                    selectedCityChip = null
+                                    searchQuery = ""
+                                    if (hasRemoteSearch) {
+                                        hasRemoteSearch = false
+                                        onSearchServers(null)
+                                    }
+                                },
+                                label = { Text("Tümü", maxLines = 1) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = connectedGreen.copy(alpha = 0.16f),
+                                    selectedLabelColor = connectedGreen
+                                )
+                            )
+                        }
+                        items(
+                            items = OOKLA_TR_CITY_CHIPS,
+                            key = { it }
+                        ) { city ->
+                            FilterChip(
+                                selected = selectedCityChip == city,
+                                onClick = {
+                                    selectedCityChip = city
+                                    searchQuery = ""
+                                    hasRemoteSearch = true
+                                    onSearchServers(normalizeSearchText(city))
+                                },
+                                label = { Text(city, maxLines = 1) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = connectedGreen.copy(alpha = 0.16f),
+                                    selectedLabelColor = connectedGreen
+                                )
+                            )
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = onRefreshServers) {
-                    Text("Yenile")
+
+                if (isLoadingServers) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp),
+                        color = connectedGreen
+                    )
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showServerDialog = false }) {
-                    Text("Kapat")
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 400.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item(key = "auto_server_option") {
+                        SpeedTestServerOptionCard(
+                            title = "Otomatik (En Yakın)",
+                            subtitle = "Başlatınca uygun sunucuyu otomatik seçer",
+                            locationBadge = null,
+                            isSelected = selectedServer == null,
+                            connectedGreen = connectedGreen,
+                            onClick = { onSelectServer(null) }
+                        )
+                    }
+
+                    if (isLoadingServers && filteredServers.isEmpty()) {
+                        item(key = "servers_loading") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 20.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Sunucular yükleniyor…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else if (filteredServers.isEmpty()) {
+                        item(key = "servers_empty") {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Text(
+                                    text = when {
+                                        normalizedQuery.isNotEmpty() ->
+                                            "\"${searchQuery.trim()}\" için eşleşen sunucu bulunamadı."
+                                        selectedCityChip != null ->
+                                            "$selectedCityChip için aktif sunucu bulunamadı."
+                                        else ->
+                                            "Sunucu listesi çekilemedi. Otomatik seçim ile test etmeyi deneyin."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        items(
+                            items = filteredServers,
+                            key = { it.id }
+                        ) { server ->
+                            SpeedTestServerOptionCard(
+                                title = server.name,
+                                subtitle = server.host,
+                                locationBadge = server.location.takeIf { it.isNotBlank() },
+                                isSelected = selectedServer?.id == server.id,
+                                connectedGreen = connectedGreen,
+                                onClick = { onSelectServer(server) }
+                            )
+                        }
+                    }
                 }
             }
-        )
+        }
+    }
+}
+
+@Composable
+private fun SpeedTestServerOptionCard(
+    title: String,
+    subtitle: String,
+    locationBadge: String?,
+    isSelected: Boolean,
+    connectedGreen: Color,
+    onClick: () -> Unit
+) {
+    val bgColor = if (isSelected) {
+        connectedGreen.copy(alpha = 0.10f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val borderColor = if (isSelected) {
+        connectedGreen.copy(alpha = 0.6f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
+
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (!locationBadge.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isSelected) {
+                                connectedGreen.copy(alpha = 0.16f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            }
+                        ) {
+                            Text(
+                                text = locationBadge,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = if (isSelected) {
+                                    connectedGreen
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = "Seçili",
+                    tint = connectedGreen,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
     }
 }
 
@@ -1217,7 +1658,6 @@ private fun SpeedTestCard(
 private fun SpeedometerGauge(
     mbps: Float,
     phaseLabel: String,
-    serverLabel: String,
     accentColor: Color
 ) {
     val normalizedTarget = remember(mbps) {
@@ -1373,13 +1813,6 @@ private fun SpeedometerGauge(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
-            )
-            Text(
-                text = serverLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = accentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
             )
         }
     }

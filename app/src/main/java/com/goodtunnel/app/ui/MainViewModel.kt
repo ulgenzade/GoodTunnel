@@ -7,6 +7,8 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.VpnService
+import android.net.wifi.WifiInfo
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.goodtunnel.app.BuildConfig
@@ -112,7 +114,8 @@ data class MainUiState(
     val selectedSpeedTestProvider: SpeedTestProvider = SpeedTestProvider.CLOUDFLARE,
     val availableSpeedTestServers: List<SpeedTestServer> = emptyList(),
     val selectedSpeedTestServer: SpeedTestServer? = null,
-    val isLoadingSpeedTestServers: Boolean = false
+    val isLoadingSpeedTestServers: Boolean = false,
+    val showWhatsNewDialog: Boolean = false
 ) {
     val selectedProfile: DpiProfile?
         get() = profiles.firstOrNull { it.id == selectedProfileId } ?: profiles.firstOrNull()
@@ -146,6 +149,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val scanConnectMutex = Mutex()
     private val speedTestRunId = AtomicLong(0L)
     private var speedTestJob: Job? = null
+    private var speedTestServerJob: Job? = null
     private var strategyScanJob: Job? = null
     private var updateDownloadJob: Job? = null
     private var isLoadingInstalledApps = false
@@ -213,7 +217,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val selectedSpeedTestProvider: SpeedTestProvider = SpeedTestProvider.CLOUDFLARE,
         val availableSpeedTestServers: List<SpeedTestServer> = emptyList(),
         val selectedSpeedTestServer: SpeedTestServer? = null,
-        val isLoadingSpeedTestServers: Boolean = false
+        val isLoadingSpeedTestServers: Boolean = false,
+        val showWhatsNewDialog: Boolean = false
     ) {
         val isRunningSpeedTest: Boolean
             get() = speedTestResult.phase in setOf(
@@ -227,6 +232,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val activeNetworkLabelFlow = MutableStateFlow("Bilinmiyor")
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile
+    private var latestWifiInfo: WifiInfo? = null
 
     private val repoCoreFlow = combine(
         repository.profiles,
@@ -373,7 +380,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             selectedSpeedTestProvider = actions.selectedSpeedTestProvider,
             availableSpeedTestServers = actions.availableSpeedTestServers,
             selectedSpeedTestServer = actions.selectedSpeedTestServer,
-            isLoadingSpeedTestServers = actions.isLoadingSpeedTestServers
+            isLoadingSpeedTestServers = actions.isLoadingSpeedTestServers,
+            showWhatsNewDialog = actions.showWhatsNewDialog
         )
     }.stateIn(
         scope = viewModelScope,
@@ -388,6 +396,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess {
                     val defProvider = SpeedTestProvider.fromId(repository.defaultSpeedTestProviderId.value)
                     actionState.update { it.copy(selectedSpeedTestProvider = defProvider) }
+                    val seenVersion = repository.lastSeenChangelogVersion.value
+                    val currentVersion = BuildConfig.VERSION_NAME
+                    if (seenVersion != currentVersion) {
+                        actionState.update { it.copy(showWhatsNewDialog = true) }
+                        repository.setLastSeenChangelogVersion(currentVersion)
+                    }
                     syncActiveNetworkProfileIfDisconnected()
                     checkForUpdates(manual = false)
                 }
@@ -405,20 +419,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return
         connectivityManager = cm
+        networkCallback?.let { oldCb ->
+            runCatching { cm.unregisterNetworkCallback(oldCb) }
+        }
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build()
-        val callback = object : ConnectivityManager.NetworkCallback() {
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO
+        } else {
+            0
+        }
+        val callback = object : ConnectivityManager.NetworkCallback(flags) {
             override fun onAvailable(network: Network) {
                 viewModelScope.launch { syncActiveNetworkProfileIfDisconnected() }
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val info = networkCapabilities.transportInfo as? WifiInfo
+                    if (info != null) {
+                        latestWifiInfo = info
+                    }
+                }
                 viewModelScope.launch { syncActiveNetworkProfileIfDisconnected() }
             }
 
             override fun onLost(network: Network) {
+                latestWifiInfo = null
                 viewModelScope.launch { syncActiveNetworkProfileIfDisconnected() }
             }
         }
@@ -426,9 +455,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         runCatching { cm.registerNetworkCallback(request, callback) }
     }
 
+    fun refreshActiveNetworkInfo() {
+        registerPhysicalNetworkObserver()
+        viewModelScope.launch { syncActiveNetworkProfileIfDisconnected() }
+    }
+
     private suspend fun syncActiveNetworkProfileIfDisconnected() {
-        val snapshot = repository.getCurrentPhysicalNetworkSnapshot()
+        val snapshot = repository.getCurrentPhysicalNetworkSnapshot(latestWifiInfo)
         activeNetworkLabelFlow.value = snapshot.label
+        repository.refreshSavedNetworkLabelIfGeneric(snapshot.keyHash, snapshot.label)
 
         val vpnState = VpnStateHolder.state.value
         val isDisconnected = vpnState is VpnState.Disconnected || vpnState is VpnState.Error
@@ -454,10 +489,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectProfile(profileId: String) {
         viewModelScope.launch {
             repository.selectProfile(profileId)
-            val snapshot = repository.getCurrentPhysicalNetworkSnapshot()
+            val snapshot = repository.getCurrentPhysicalNetworkSnapshot(latestWifiInfo)
             activeNetworkLabelFlow.value = snapshot.label
             if (snapshot.label != "Çevrimdışı") {
-                repository.saveProfileForNetwork(snapshot.keyHash, profileId)
+                repository.saveProfileForNetwork(snapshot.keyHash, profileId, snapshot.label)
             }
             val profile = repository.profiles.value.firstOrNull { it.id == profileId }
             if (profile != null) {
@@ -492,7 +527,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateSavedNetworkProfile(keyHash: String, profileId: String) {
         viewModelScope.launch {
             repository.updateNetworkProfile(keyHash, profileId)
-            val snapshot = repository.getCurrentPhysicalNetworkSnapshot()
+            val snapshot = repository.getCurrentPhysicalNetworkSnapshot(latestWifiInfo)
             if (snapshot.keyHash == keyHash) {
                 repository.selectProfile(profileId)
             }
@@ -546,13 +581,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         actionState.update { it.copy(selectedSpeedTestServer = server) }
     }
 
-    fun loadSpeedTestServers(provider: SpeedTestProvider = actionState.value.selectedSpeedTestProvider) {
+    fun loadSpeedTestServers(
+        provider: SpeedTestProvider = actionState.value.selectedSpeedTestProvider,
+        searchQuery: String? = null
+    ) {
         val viaTunnel = VpnStateHolder.state.value is VpnState.Connected
         val proxyPort = if (viaTunnel) GoodTunnelVpnService.SOCKS_PORT else null
+        speedTestServerJob?.cancel()
         actionState.update { it.copy(isLoadingSpeedTestServers = true) }
-        viewModelScope.launch {
+        speedTestServerJob = viewModelScope.launch {
             val servers = runCatching {
-                SpeedTestEngine.fetchServers(provider = provider, socksProxyPort = proxyPort)
+                SpeedTestEngine.fetchServers(
+                    provider = provider,
+                    socksProxyPort = proxyPort,
+                    searchQuery = searchQuery
+                )
             }.getOrDefault(emptyList())
             actionState.update { state ->
                 if (state.selectedSpeedTestProvider == provider) {
@@ -1556,6 +1599,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!appUpdateManager.openManualReleasePage(targetUrl)) {
             actionState.update {
                 it.copy(snackbarMessage = "Tarayıcı açılamadı; GitHub Releases sayfası açılamıyor.")
+            }
+        }
+    }
+
+    fun openWhatsNewDialog() {
+        actionState.update { it.copy(showWhatsNewDialog = true) }
+    }
+
+    fun dismissWhatsNewDialog() {
+        actionState.update { it.copy(showWhatsNewDialog = false) }
+    }
+
+    fun openDetailedChangelogPage() {
+        if (!appUpdateManager.openManualReleasePage(AppUpdateManager.GITHUB_CHANGELOG_WEB_URL)) {
+            actionState.update {
+                it.copy(snackbarMessage = "Tarayıcı açılamadı; sürüm notları sayfası açılamıyor.")
             }
         }
     }

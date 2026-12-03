@@ -6,7 +6,7 @@
 
 **Root Gerektirmeyen, %100 Yerel, Modern Material 3 Android DPI Bypass & DoH Tüneli**
 
-[![Sürüm](https://img.shields.io/badge/S%C3%BCr%C3%BCm-v1.1.1-e11d48?style=flat-square)](https://github.com/ulgenzade/GoodTunnel/releases/tag/v1.1.1)
+[![Sürüm](https://img.shields.io/badge/S%C3%BCr%C3%BCm-v2.0.0-e11d48?style=flat-square)](https://github.com/ulgenzade/GoodTunnel/releases/tag/v2.0.0)
 [![Android](https://img.shields.io/badge/Android-API%2026%2B-10b981?style=flat-square&logo=android&logoColor=white)](https://developer.android.com/)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7f52ff?style=flat-square&logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-2563eb?style=flat-square&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
@@ -23,15 +23,27 @@
 
 ## İndirme (APK Sürümleri)
 
-En güncel sürümü **[GitHub Releases (v1.1.1)](https://github.com/ulgenzade/GoodTunnel/releases/tag/v1.1.1)** sayfasından cihazınızın mimarisine göre indirebilirsiniz:
+En güncel sürümü **[GitHub Releases (v2.0.0)](https://github.com/ulgenzade/GoodTunnel/releases/tag/v2.0.0)** sayfasından cihazınızın mimarisine göre indirebilirsiniz:
 
 | APK Dosyası | Hedef Cihazlar | Yaklaşık Boyut |
 |---|---|---|
-| `GoodTunnel-v1.1.1-arm64-v8a.apk` | Modern 64-bit Android telefonlar *(Önerilen)* | ~2,10 MB |
-| `GoodTunnel-v1.1.1-armeabi-v7a.apk` | Eski 32-bit ARM Android cihazlar | ~1,98 MB |
-| `GoodTunnel-v1.1.1-x86_64.apk` | 64-bit x86 tablet, ChromeOS ve emülatörler | ~2,11 MB |
-| `GoodTunnel-v1.1.1-x86.apk` | 32-bit x86 cihazlar ve emülatörler | ~2,13 MB |
-| `GoodTunnel-v1.1.1-universal.apk` | Tüm mimarileri tek dosyada barındıran evrensel paket | ~3,25 MB |
+| `GoodTunnel-v2.0.0-arm64-v8a.apk` | Modern 64-bit Android telefonlar *(Önerilen)* | ~2,20 MB |
+| `GoodTunnel-v2.0.0-armeabi-v7a.apk` | Eski 32-bit ARM Android cihazlar | ~2,09 MB |
+| `GoodTunnel-v2.0.0-x86_64.apk` | 64-bit x86 tablet, ChromeOS ve emülatörler | ~2,21 MB |
+| `GoodTunnel-v2.0.0-x86.apk` | 32-bit x86 cihazlar ve emülatörler | ~2,24 MB |
+| `GoodTunnel-v2.0.0-universal.apk` | Tüm mimarileri tek dosyada barındıran evrensel paket | ~3,36 MB |
+
+---
+
+## v2.0.0 ile Neler Yeni?
+
+- **Baştan Sona Yenilenen Arayüz & Widget:** Tam koyu OLED tema, akıcı alt gezinme çubuğu, düzenli kategorilere ayrılmış Ayarlar ve yenilenmiş ana ekran widget'ı.
+- **Yeni Çoklu Hız Testi:** Cloudflare, Ookla ve LibreSpeed arasında seçim yapma, canlı ibreli hız kadranı, aktif test sunucusunu görme ve Türkiye genelinde 32 şehir için tek dokunuşla Ookla sunucusu seçme.
+- **Akıllı Ağ Geçişi & Kayıtlı Ağlar:** Kayıtlı ağlarınızı tek yerden görüntüleyip profilini değiştirme; isteğe bağlı izinle bağlı Wi-Fi adını ve mobil operatör adını otomatik algılama.
+- **Tek Seferlik Sürüm Notları:** Güncelleme sonrası bir kez açılan özet yenilik ekranı ve Ayarlar altından istenen her an ulaşılabilen *Son Sürüm Notları* bölümü.
+- **Daha Kararlı Bağlantı:** Harici VPN çakışma düzeltmesi, tek dokunuşla test sonuçlarını temizleme ve Canlı DNS üzerinden hızlı istisna ekleme.
+
+> **[Güncellemeleri detaylıca görmek için tıklayınız (CHANGELOG.md)](CHANGELOG.md)**
 
 ---
 
@@ -46,17 +58,18 @@ En güncel sürümü **[GitHub Releases (v1.1.1)](https://github.com/ulgenzade/G
 - **Always-On VPN, Lockdown & Açılışta Otomatik Başlatma:** Android "Her Zaman Açık VPN" ve cihaz açılışında (`BOOT_COMPLETED`) otomatik bağlanma desteği.
 
 ### Akıllı Tanılama & Hız Testi
-- **Çok Akışlı Hız Testi (Speedtest):** Cloudflare Edge üzerinde Keep-Alive ping/jitter, 6 paralel indirme ve 4 paralel yükleme akışı ile gerçek hat hızına yakın ölçüm (VPN açık veya kapalı).
+- **Çok Sağlayıcılı Hız Testi (Speedtest):** **Cloudflare**, **Ookla** ve **LibreSpeed** altyapıları arasında seçim yapabilme; canlı ibreli hız kadranı, aktif sunucu gösterimi, 32 Türkiye şehri için anlık sunucu çekimi ve şehir/operatör araması (VPN açık veya kapalı).
 - **Otomatik Strateji Tarayıcı:** Tüm Türkiye operatör profillerini geçici yerel proxy üzerinde paralel test edip en yüksek erişim ve en düşük gecikmeli profili seçer ve tek tıkla bağlanır.
 - **DNS & IPv6 Sızıntı Testi:** DoH çözümleme, doğrudan IPv6 sızıntı yoklaması ve tünel çıkış bütünlüğü doğrulaması.
-- **Canlı Şifreli DNS Monitörü (RAM-Only):** Çözümlenen domain'leri ve gecikmeleri yalnızca bellekte izleme (diske asla yazılmaz).
+- **Canlı Şifreli DNS Monitörü (RAM-Only):** Çözümlenen domain'leri ve gecikmeleri yalnızca bellekte izleme (diske asla yazılmaz) ve tek dokunuşla istisna (bypass) ekleme.
 
 ### Kullanılabilirlik & Özelleştirme
 - **Canlı Trafik Kartı:** Native `hev_socks5_tunnel_stats()` atomic sayaçlarıyla anlık indirme/yükleme hızı ve toplam veri (ekran kapalıyken pil tasarrufu moduna geçer).
 - **Split Tunneling (Dışla / Yalnızca Seçilenler):** Gerçek uygulama ikonları ve kategori filtreleriyle (Tarayıcılar, Oyunlar, Banka & Finans, Sosyal) uygulama seçici.
 - **Özel Profil Oluşturucu & Güvenli Paylaşım:** Hazır profilleri klonlama, düzenleme ve `goodtunnel://profile/v1?...` bağlantısıyla güvenli paylaşma/içe aktarma.
 - **Quick Settings Tile & Ana Ekran Widget'ı:** Bildirim panelinden ve ana ekrandan tek dokunuşla aç/kapa.
-- **Akıllı Ağ Geçişi (Smart Roaming):** Wi-Fi ↔ Mobil geçişlerinde o ağ için doğrulanmış profile otomatik geçiş.
+- **Akıllı Ağ Geçişi & Kayıtlı Ağlar:** Wi-Fi adını ve mobil operatörü isteğe bağlı olarak otomatik tanıma, ağa özel profili görüntüleme/düzenleme ve ağ geçişlerinde otomatik uygulama.
+- **Uygulama İçi Güncelleme & Sürüm Notları:** Yeni sürüme geçişte tek seferlik yenilik özeti ve Ayarlar üzerinden *Son Sürüm Notları* erişimi.
 
 ---
 

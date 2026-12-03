@@ -40,10 +40,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -51,6 +54,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -284,6 +288,7 @@ fun GoodTunnelApp(
                             onSetDefaultSpeedTestProvider = viewModel::setDefaultSpeedTestProvider,
                             onSelectSpeedTestServer = viewModel::selectSpeedTestServer,
                             onRefreshSpeedTestServers = { viewModel.loadSpeedTestServers() },
+                            onSearchSpeedTestServers = { query -> viewModel.loadSpeedTestServers(searchQuery = query) },
                             onAddBypassDomain = viewModel::addBypassDomain
                         )
                     }
@@ -311,9 +316,11 @@ fun GoodTunnelApp(
                             onApplyBankingGovPreset = viewModel::applyBankingGovBypassPreset,
                             onApplyGamesShoppingPreset = viewModel::applyGamesShoppingBypassPreset,
                             onCheckForUpdates = { viewModel.checkForUpdates(manual = true) },
+                            onOpenWhatsNew = viewModel::openWhatsNewDialog,
                             onUpdateSavedNetworkProfile = viewModel::updateSavedNetworkProfile,
                             onRenameSavedNetwork = viewModel::renameSavedNetwork,
-                            onRemoveSavedNetwork = viewModel::removeSavedNetwork
+                            onRemoveSavedNetwork = viewModel::removeSavedNetwork,
+                            onRefreshActiveNetwork = viewModel::refreshActiveNetworkInfo
                         )
                     }
                 }
@@ -334,6 +341,140 @@ fun GoodTunnelApp(
             onOpenManualUpdatePage = viewModel::openManualUpdatePage,
             onDismiss = viewModel::dismissUpdateDialog
         )
+    } else if (uiState.showWhatsNewDialog) {
+        WhatsNewSheet(
+            versionName = BuildConfig.VERSION_NAME,
+            onOpenDetailedChangelog = viewModel::openDetailedChangelogPage,
+            onDismiss = viewModel::dismissWhatsNewDialog
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WhatsNewSheet(
+    versionName: String,
+    onOpenDetailedChangelog: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val accentGreen = if (isDark) EmeraldConnectedBright else EmeraldConnected
+
+    val highlights = remember {
+        listOf(
+            "Yenilenen Arayüz & Widget" to "OLED uyumlu modern tasarım, akıcı alt gezinme çubuğu, kategorize Ayarlar ve yenilenmiş ana ekran widget'ı.",
+            "Gelişmiş Hız Testi" to "Cloudflare, Ookla ve LibreSpeed desteği, canlı ibreli hız göstergesi, aktif sunucu bilgisi ve şehir bazlı sunucu seçimi.",
+            "Akıllı Ağ Geçişi & Kayıtlı Ağlar" to "Wi-Fi adı ve mobil operatör tespiti, ağa özel profil görüntüleme, düzenleme ve otomatik geçiş.",
+            "Kararlılık & Kullanım İyileştirmeleri" to "Harici VPN çakışma düzeltmesi, tek dokunuşla test sonucu temizleme ve daha kararlı tünel deneyimi."
+        )
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = {
+            BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 20.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = accentGreen.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, accentGreen.copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = "v$versionName",
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = accentGreen
+                    )
+                }
+                Text(
+                    text = "Neler Yeni?",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            Text(
+                text = "GoodTunnel güncellendi. Bu sürümde öne çıkan yenilikler:",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                highlights.forEach { (title, description) ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 5.dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(accentGreen)
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = onOpenDetailedChangelog,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Detaylı bilgi için tıklayın ›",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Tamam")
+            }
+        }
     }
 }
 

@@ -3,6 +3,10 @@ package com.goodtunnel.app.profile
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.wifi.WifiInfo
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.telephony.TelephonyManager
 import com.goodtunnel.app.dns.DohPreset
 import java.io.File
 import java.net.URI
@@ -45,7 +49,8 @@ internal data class ProfilePreferencesSnapshot(
     val autoStartOnBoot: Boolean = false,
     val bypassDomains: List<String> = emptyList(),
     val dpiRoutingMode: DpiRoutingMode = DpiRoutingMode.ALL_EXCEPT_BYPASS,
-    val defaultSpeedTestProviderId: String = "cloudflare"
+    val defaultSpeedTestProviderId: String = "cloudflare",
+    val lastSeenChangelogVersion: String = ""
 ) {
     companion object {
         const val DEFAULT_PROFILE_ID = "tr-genel-1"
@@ -108,6 +113,9 @@ class ProfileRepository(context: Context) {
 
     private val _defaultSpeedTestProviderId = MutableStateFlow("cloudflare")
     val defaultSpeedTestProviderId: StateFlow<String> = _defaultSpeedTestProviderId.asStateFlow()
+
+    private val _lastSeenChangelogVersion = MutableStateFlow("")
+    val lastSeenChangelogVersion: StateFlow<String> = _lastSeenChangelogVersion.asStateFlow()
 
     private var cachedDefaultProfiles: List<DpiProfile> = emptyList()
     private var prefsSnapshot = ProfilePreferencesSnapshot()
@@ -396,12 +404,17 @@ class ProfileRepository(context: Context) {
                 put(networkKeyHash, profileId)
             }
             val trimmedMap = trimNetworkCacheLru(updatedMap)
-            val resolvedLabel = label?.trim()?.takeIf { it.isNotEmpty() }
-                ?: prefsSnapshot.networkProfileLabels[networkKeyHash]
+            val existingLabel = prefsSnapshot.networkProfileLabels[networkKeyHash]
+            val incomingLabel = label?.trim()?.takeIf { it.isNotEmpty() }
                 ?: getCurrentPhysicalNetworkSnapshot()
                     .takeIf { it.keyHash == networkKeyHash }
                     ?.label
-                ?: "Kayıtlı Ağ"
+            val resolvedLabel = when {
+                !existingLabel.isNullOrBlank() && !isGenericNetworkLabel(existingLabel) -> existingLabel
+                !incomingLabel.isNullOrBlank() -> incomingLabel
+                !existingLabel.isNullOrBlank() -> existingLabel
+                else -> "Kayıtlı Ağ"
+            }
             val updatedLabels = LinkedHashMap(prefsSnapshot.networkProfileLabels).apply {
                 put(networkKeyHash, resolvedLabel.take(32))
                 keys.retainAll(trimmedMap.keys)
@@ -410,6 +423,27 @@ class ProfileRepository(context: Context) {
                 networkProfileCache = trimmedMap,
                 networkProfileLabels = updatedLabels
             )
+            savePrefsLocked(prefsSnapshot)
+            syncNetworkStateFlowsLocked(prefsSnapshot)
+        }
+    }
+
+    suspend fun refreshSavedNetworkLabelIfGeneric(
+        networkKeyHash: String,
+        detectedLabel: String
+    ) = withContext(Dispatchers.IO) {
+        val cleaned = detectedLabel.trim().take(32)
+        if (cleaned.isEmpty() || isGenericNetworkLabel(cleaned)) return@withContext
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            if (!prefsSnapshot.networkProfileCache.containsKey(networkKeyHash)) return@withLock
+            val existing = prefsSnapshot.networkProfileLabels[networkKeyHash]
+            if (!existing.isNullOrBlank() && !isGenericNetworkLabel(existing)) return@withLock
+            if (existing == cleaned) return@withLock
+            val updatedLabels = LinkedHashMap(prefsSnapshot.networkProfileLabels).apply {
+                put(networkKeyHash, cleaned)
+            }
+            prefsSnapshot = prefsSnapshot.copy(networkProfileLabels = updatedLabels)
             savePrefsLocked(prefsSnapshot)
             syncNetworkStateFlowsLocked(prefsSnapshot)
         }
@@ -471,6 +505,16 @@ class ProfileRepository(context: Context) {
         }
     }
 
+    suspend fun setLastSeenChangelogVersion(version: String) = withContext(Dispatchers.IO) {
+        val normalized = version.trim()
+        ioMutex.withLock {
+            ensurePrefsLoadedLocked()
+            prefsSnapshot = prefsSnapshot.copy(lastSeenChangelogVersion = normalized)
+            savePrefsLocked(prefsSnapshot)
+            _lastSeenChangelogVersion.value = normalized
+        }
+    }
+
     suspend fun getProfileForNetwork(networkKeyHash: String): String? = withContext(Dispatchers.IO) {
         ioMutex.withLock {
             ensurePrefsLoadedLocked()
@@ -497,9 +541,9 @@ class ProfileRepository(context: Context) {
 
     /**
      * Fiziksel ağı (Wi-Fi / Mobil / Ethernet) stabil ağ özelliklerinden SHA-256 karma olarak üretir.
-     * Gizlilik kuralı: Düz metin SSID veya ham ağ tanımlayıcı asla saklanmaz.
+     * Görüntüleme etiketi olarak varsa Wi-Fi SSID veya mobil operatör adını çözer; karma anahtar düz metin sızdırmaz.
      */
-    fun getCurrentPhysicalNetworkSnapshot(): PhysicalNetworkSnapshot {
+    fun getCurrentPhysicalNetworkSnapshot(wifiInfoHint: WifiInfo? = null): PhysicalNetworkSnapshot {
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return PhysicalNetworkSnapshot(
                 keyHash = computeNetworkKey("unknown", "none"),
@@ -534,8 +578,14 @@ class ProfileRepository(context: Context) {
             )
 
         val (transport, label) = when {
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi" to "Wi-Fi Ağı"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular" to "Mobil Veri"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> {
+                val ssid = resolveWifiSsid(caps, wifiInfoHint)
+                "wifi" to (ssid ?: "Wi-Fi Ağı")
+            }
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> {
+                val operatorName = resolveCellularOperatorName()
+                "cellular" to formatCellularNetworkLabel(operatorName)
+            }
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet" to "Ethernet"
             else -> "other" to "Diğer Ağ"
         }
@@ -551,6 +601,34 @@ class ProfileRepository(context: Context) {
             keyHash = computeNetworkKey(transport, "$interfaceHint|${gatewayHint ?: dnsHint}"),
             label = label
         )
+    }
+
+    private fun resolveWifiSsid(
+        caps: NetworkCapabilities,
+        wifiInfoHint: WifiInfo?
+    ): String? {
+        @Suppress("DEPRECATION")
+        sanitizeWifiSsid(wifiInfoHint?.ssid)?.let { return it }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            @Suppress("DEPRECATION")
+            val transportSsid = (caps.transportInfo as? WifiInfo)?.ssid
+            sanitizeWifiSsid(transportSsid)?.let { return it }
+        }
+
+        return runCatching {
+            val wm = appContext.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            @Suppress("DEPRECATION")
+            sanitizeWifiSsid(wm?.connectionInfo?.ssid)
+        }.getOrNull()
+    }
+
+    private fun resolveCellularOperatorName(): String? {
+        return runCatching {
+            val tm = appContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+            tm?.networkOperatorName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: tm?.simOperatorName?.trim()?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
     }
 
     /**
@@ -805,6 +883,45 @@ class ProfileRepository(context: Context) {
             return value.any { it.code < 0x20 || it.code == 0x7F }
         }
 
+        fun sanitizeWifiSsid(rawSsid: String?): String? {
+            val trimmed = rawSsid?.trim() ?: return null
+            if (trimmed.isEmpty()) return null
+            val unquoted = trimmed.removeSurrounding("\"").trim()
+            if (unquoted.isEmpty()) return null
+            if (unquoted.equals("<unknown ssid>", ignoreCase = true) ||
+                unquoted.equals("0x", ignoreCase = true)
+            ) {
+                return null
+            }
+            val cleaned = unquoted.filterNot { it.code < 0x20 || it.code == 0x7F }.trim()
+            return cleaned.takeIf { it.isNotEmpty() }?.take(32)
+        }
+
+        fun formatCellularNetworkLabel(operatorName: String?): String {
+            val cleaned = operatorName
+                ?.filterNot { it.code < 0x20 || it.code == 0x7F }
+                ?.trim()
+                .orEmpty()
+            return if (cleaned.isEmpty()) {
+                "Mobil Veri"
+            } else {
+                "Mobil Ağ ($cleaned)".take(32)
+            }
+        }
+
+        fun isGenericNetworkLabel(label: String?): Boolean {
+            val trimmed = label?.trim().orEmpty()
+            if (trimmed.isEmpty()) return true
+            return trimmed.equals("Wi-Fi Ağı", ignoreCase = true) ||
+                trimmed.equals("Mobil Veri", ignoreCase = true) ||
+                trimmed.equals("Ethernet", ignoreCase = true) ||
+                trimmed.equals("Diğer Ağ", ignoreCase = true) ||
+                trimmed.equals("Kayıtlı Ağ", ignoreCase = true) ||
+                trimmed.equals("Bilinmiyor", ignoreCase = true) ||
+                trimmed.equals("Çevrimdışı", ignoreCase = true) ||
+                trimmed.startsWith("Kayıtlı Ağ #", ignoreCase = true)
+        }
+
         /**
          * Taşıma türü ve ham tanımlayıcıdan sabit uzunluklu SHA-256 ağ anahtarı üretir.
          * SSID veya ağ tanımlayıcı düz metin olarak tutulmaz.
@@ -894,6 +1011,7 @@ class ProfileRepository(context: Context) {
         _bypassDomains.value = snapshot.bypassDomains
         _dpiRoutingMode.value = snapshot.dpiRoutingMode
         _defaultSpeedTestProviderId.value = snapshot.defaultSpeedTestProviderId
+        _lastSeenChangelogVersion.value = snapshot.lastSeenChangelogVersion
         syncNetworkStateFlowsLocked(snapshot)
     }
 
