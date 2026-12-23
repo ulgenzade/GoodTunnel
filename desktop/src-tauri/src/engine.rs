@@ -10,6 +10,7 @@ use crate::models::{
 };
 use crate::prober::{default_targets, evaluate_profile, run_strategy_scan as execute_strategy_scan};
 use crate::proxy_engine::ProxySession;
+use crate::report::{build_bug_report, collect_system_info, save_bug_report_to_disk, BugReportResult};
 use crate::system_proxy::detect_desktop_env;
 use crate::tun_engine::{read_tun_bytes, TunSession};
 use std::collections::VecDeque;
@@ -49,6 +50,7 @@ struct RuntimeInner {
     proxy_notice: Option<String>,
     session: Option<ActiveSession>,
     events: VecDeque<DiagnosticEvent>,
+    last_evaluations: Vec<ProfileEvaluation>,
 }
 
 #[derive(Clone)]
@@ -56,6 +58,7 @@ pub struct AppState {
     inner: Arc<Mutex<RuntimeInner>>,
     pub doh: LocalDohProxy,
     pub dns_monitor: LiveDnsMonitor,
+    pub stderr_log: Arc<Mutex<VecDeque<String>>>,
     scan_cancel: Arc<AtomicBool>,
     scan_running: Arc<AtomicBool>,
     scan_lock: Arc<Mutex<()>>,
@@ -89,9 +92,11 @@ impl AppState {
                 proxy_notice: None,
                 session: None,
                 events,
+                last_evaluations: Vec::new(),
             })),
             doh,
             dns_monitor,
+            stderr_log: Arc::new(Mutex::new(VecDeque::with_capacity(40))),
             scan_cancel: Arc::new(AtomicBool::new(false)),
             scan_running: Arc::new(AtomicBool::new(false)),
             scan_lock: Arc::new(Mutex::new(())),
@@ -215,6 +220,7 @@ impl AppState {
                     config.routing_mode,
                     &config.bypass_domains,
                     res_ref,
+                    self.stderr_log.clone(),
                 )
                 .await
                 .map(|p| {
@@ -230,6 +236,7 @@ impl AppState {
                 drop_quic,
                 &self.doh,
                 res_ref,
+                self.stderr_log.clone(),
             )
             .await
             .map(|t| {
@@ -490,6 +497,7 @@ pub async fn run_quick_test(
         resource_dir_of(&app).as_deref(),
     )
     .await?;
+    state.inner.lock().await.last_evaluations = vec![eval.clone()];
     state
         .push_event(
             "INFO",
@@ -533,6 +541,7 @@ pub async fn run_strategy_scan(
     .await;
 
     state.scan_running.store(false, Ordering::SeqCst);
+    state.inner.lock().await.last_evaluations = evals.clone();
     if let Some(best) = evals.first() {
         state
             .push_event(
@@ -584,6 +593,45 @@ pub async fn get_diagnostic_events(
 pub async fn clear_diagnostic_events(state: State<'_, AppState>) -> Result<(), String> {
     state.inner.lock().await.events.clear();
     Ok(())
+}
+
+#[tauri::command]
+pub async fn generate_bug_report(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<BugReportResult, String> {
+    let snap = state.snapshot().await;
+    let (config, events, evaluations) = {
+        let guard = state.inner.lock().await;
+        (
+            guard.config.clone(),
+            guard.events.iter().rev().cloned().collect::<Vec<_>>(),
+            guard.last_evaluations.clone(),
+        )
+    };
+    let profiles = load_all_profiles(&config);
+    let active_profile = profiles
+        .iter()
+        .find(|p| p.id == config.selected_profile_id);
+    let dns_logs = state.dns_monitor.snapshot().await;
+    let stderr_lines: Vec<String> = state.stderr_log.lock().await.iter().cloned().collect();
+    let res_dir = resource_dir_of(&app);
+    let (system_info, ciadpi_tail, hev_tail) = collect_system_info(res_dir.as_deref());
+
+    let text = build_bug_report(
+        &config,
+        &snap,
+        active_profile,
+        &system_info,
+        &evaluations,
+        &dns_logs,
+        &events,
+        &stderr_lines,
+        &ciadpi_tail,
+        &hev_tail,
+    );
+    let saved_path = save_bug_report_to_disk(&text);
+    Ok(BugReportResult { text, saved_path })
 }
 
 #[tauri::command]

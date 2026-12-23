@@ -4,6 +4,7 @@ pub mod engine;
 pub mod models;
 pub mod prober;
 pub mod proxy_engine;
+pub mod report;
 pub mod sidecar;
 pub mod system_proxy;
 pub mod tray;
@@ -51,6 +52,7 @@ pub fn run() {
             engine::clear_dns_logs,
             engine::get_diagnostic_events,
             engine::clear_diagnostic_events,
+            engine::generate_bug_report,
             engine::open_releases_page,
         ])
         .build(tauri::generate_context!())

@@ -34,6 +34,8 @@ const diagState: DiagnosticsViewState = {
   scanProgress: null,
   evaluations: [],
   showTargets: false,
+  lastReportText: null,
+  lastReportPath: null,
 };
 
 let autoConnectAfterScan = false;
@@ -55,6 +57,31 @@ async function copyText(text: string, label: string) {
     showToast(label);
   } catch {
     showToast("Panoya kopyalanamadı");
+  }
+}
+
+async function handleGenerateBugReport() {
+  try {
+    const res = await api.generateBugReport();
+    diagState.lastReportText = res.text;
+    diagState.lastReportPath = res.savedPath;
+    try {
+      await navigator.clipboard.writeText(res.text);
+      showToast(
+        res.savedPath
+          ? "Hata raporu kopyalandı ve masaüstüne kaydedildi"
+          : "Hata raporu panoya kopyalandı"
+      );
+    } catch {
+      showToast(
+        res.savedPath
+          ? "Hata raporu masaüstüne kaydedildi"
+          : "Hata raporu oluşturuldu"
+      );
+    }
+    render();
+  } catch (err) {
+    showToast(`Rapor hatası: ${String(err)}`);
   }
 }
 
@@ -160,6 +187,7 @@ function render() {
         <div class="sidebar-footer">
           <div id="sidebar-status">${renderSidebarStatus()}</div>
           <div class="meta-line">v${escapeHtml(state.version)} • ${state.mode === "tun" ? "TUN" : "PROXY"}</div>
+          <button id="btn-sidebar-report" class="btn btn-sm" style="margin-top:4px;width:100%;">Hata Raporu Al</button>
         </div>
       </aside>
 
@@ -176,6 +204,10 @@ function render() {
       }
       render();
     });
+  });
+
+  root.querySelector("#btn-sidebar-report")?.addEventListener("click", () => {
+    void handleGenerateBugReport();
   });
 
   const main = root.querySelector("#main-view") as HTMLElement;
@@ -196,6 +228,7 @@ function render() {
       onDropQuicChange: (val) =>
         void persistConfig({ dropQuicOverride: val }, "QUIC ayarı güncellendi"),
       onCopyText: copyText,
+      onGenerateBugReport: () => void handleGenerateBugReport(),
     });
   } else if (activeTab === "profiles") {
     renderProfilesView(main, config, profiles, {
@@ -295,6 +328,7 @@ function render() {
           .join("\n");
         void copyText(txt, "Olay günlüğü kopyalandı");
       },
+      onGenerateBugReport: () => void handleGenerateBugReport(),
     });
   } else {
     renderSettingsView(main, config, dohPresets, state.version, {

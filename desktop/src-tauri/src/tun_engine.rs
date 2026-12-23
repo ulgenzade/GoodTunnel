@@ -6,8 +6,10 @@ use crate::doh::LocalDohProxy;
 use crate::models::{DpiProfile, DpiRoutingMode};
 #[cfg(target_os = "linux")]
 use crate::sidecar::{resolve_binary, runtime_staging_dir, stage_executable, write_hosts_file};
+use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 #[cfg(target_os = "linux")]
 use std::process::Stdio;
 #[cfg(target_os = "linux")]
@@ -17,6 +19,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Child;
 #[cfg(target_os = "linux")]
 use tokio::process::Command;
+use tokio::sync::Mutex;
 
 #[cfg(target_os = "linux")]
 const TUN_IFACE: &str = "gtun0";
@@ -63,10 +66,11 @@ impl TunSession {
         drop_quic: bool,
         doh: &LocalDohProxy,
         resource_dir: Option<&Path>,
+        stderr_log: Arc<Mutex<VecDeque<String>>>,
     ) -> Result<Self, String> {
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = (profile, routing_mode, bypass_domains, drop_quic, doh, resource_dir);
+            let _ = (profile, routing_mode, bypass_domains, drop_quic, doh, resource_dir, stderr_log);
             return Err("Sistem geneli TUN modu yalnızca Linux ortamında desteklenir.".to_string());
         }
 
@@ -138,6 +142,24 @@ impl TunSession {
             let mut child = cmd
                 .spawn()
                 .map_err(|e| format!("pkexec başlatılamadı (polkit gerekli): {e}"))?;
+
+            if let Some(stderr) = child.stderr.take() {
+                let sink = stderr_log.clone();
+                tokio::spawn(async move {
+                    let mut err_lines = BufReader::new(stderr).lines();
+                    while let Ok(Some(line)) = err_lines.next_line().await {
+                        let trimmed = line.trim();
+                        if trimmed.is_empty() {
+                            continue;
+                        }
+                        let mut guard = sink.lock().await;
+                        if guard.len() >= 40 {
+                            guard.pop_front();
+                        }
+                        guard.push_back(format!("[pkexec/tun] {trimmed}"));
+                    }
+                });
+            }
 
             let stdout = child
                 .stdout

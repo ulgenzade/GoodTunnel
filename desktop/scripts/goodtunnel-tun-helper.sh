@@ -9,6 +9,8 @@ TUN_IP="198.18.0.1"
 FAKE_DNS_IP="198.18.0.2"
 ROUTE_TABLE="200"
 TUN_MARK="0x168" # 360 (matches hev-socks5-tunnel.yml mark)
+CIADPI_LOG="/tmp/goodtunnel-ciadpi.log"
+HEV_LOG="/tmp/goodtunnel-hev.log"
 
 CIADPI_BIN=""
 HEV_BIN=""
@@ -58,6 +60,7 @@ fi
 PREV_ROUTE_LOCALNET="$(cat /proc/sys/net/ipv4/conf/all/route_localnet 2>/dev/null || echo 0)"
 RESOLV_BACKUP=""
 USED_RESOLVECTL="0"
+FW_BACKEND=""
 CIADPI_PID=""
 HEV_PID=""
 CLEANED="0"
@@ -84,10 +87,15 @@ cleanup() {
     rm -f "$RESOLV_BACKUP" 2>/dev/null || true
   fi
 
-  # Remove iptables rules
-  iptables -t nat -D OUTPUT -d "$FAKE_DNS_IP" -p udp --dport 53 -j DNAT --to-destination "127.0.0.1:$DOH_PORT" 2>/dev/null || true
-  iptables -t nat -D OUTPUT -d "$FAKE_DNS_IP" -p tcp --dport 53 -j DNAT --to-destination "127.0.0.1:$DOH_PORT" 2>/dev/null || true
-  iptables -D OUTPUT -o "$TUN_IFACE" -p udp --dport 443 -j DROP 2>/dev/null || true
+  # Remove firewall rules (iptables or nftables)
+  if [[ "$FW_BACKEND" == "iptables" ]]; then
+    iptables -t nat -D OUTPUT -d "$FAKE_DNS_IP" -p udp --dport 53 -j DNAT --to-destination "127.0.0.1:$DOH_PORT" 2>/dev/null || true
+    iptables -t nat -D OUTPUT -d "$FAKE_DNS_IP" -p tcp --dport 53 -j DNAT --to-destination "127.0.0.1:$DOH_PORT" 2>/dev/null || true
+    iptables -D OUTPUT -o "$TUN_IFACE" -p udp --dport 443 -j DROP 2>/dev/null || true
+  elif [[ "$FW_BACKEND" == "nft" ]]; then
+    nft delete table ip goodtunnel_nat 2>/dev/null || true
+    nft delete table ip goodtunnel_filter 2>/dev/null || true
+  fi
 
   # Remove routes and policy rules
   ip route del 0.0.0.0/1 dev "$TUN_IFACE" 2>/dev/null || true
@@ -110,21 +118,31 @@ cleanup() {
 
 trap cleanup EXIT INT TERM HUP
 
+# Prepare readable runtime logs for bug report collection
+: > "$CIADPI_LOG" 2>/dev/null || true
+: > "$HEV_LOG" 2>/dev/null || true
+chmod 644 "$CIADPI_LOG" "$HEV_LOG" 2>/dev/null || true
+
 # Ensure clean slate before starting
 ip link delete "$TUN_IFACE" 2>/dev/null || true
 
 # Start ciadpi bound to physical WAN IP to prevent routing loop
-"$CIADPI_BIN" -I "$WAN_IP" "${CIADPI_ARGS[@]}" >/dev/null 2>&1 &
+"$CIADPI_BIN" -I "$WAN_IP" "${CIADPI_ARGS[@]}" >>"$CIADPI_LOG" 2>&1 &
 CIADPI_PID=$!
 
 # Start hev-socks5-tunnel (creates gtun0)
-"$HEV_BIN" "$HEV_CONFIG" >/dev/null 2>&1 &
+"$HEV_BIN" "$HEV_CONFIG" >>"$HEV_LOG" 2>&1 &
 HEV_PID=$!
 
 # Wait for gtun0 to appear (up to 5s)
 for _ in $(seq 1 50); do
   if ip link show "$TUN_IFACE" >/dev/null 2>&1; then
     break
+  fi
+  if ! kill -0 "$HEV_PID" 2>/dev/null; then
+    LAST_HEV="$(tail -n 3 "$HEV_LOG" 2>/dev/null | tr '\n' ' ' || true)"
+    echo "ERROR: hev-socks5-tunnel erken kapandi. ${LAST_HEV}"
+    exit 1
   fi
   sleep 0.1
 done
@@ -160,13 +178,40 @@ fi
 ip route replace 0.0.0.0/1 dev "$TUN_IFACE"
 ip route replace 128.0.0.0/1 dev "$TUN_IFACE"
 
-# Redirect fake DNS IP to local DoH UDP proxy
-iptables -t nat -I OUTPUT 1 -d "$FAKE_DNS_IP" -p udp --dport 53 -j DNAT --to-destination "127.0.0.1:$DOH_PORT"
-iptables -t nat -I OUTPUT 1 -d "$FAKE_DNS_IP" -p tcp --dport 53 -j DNAT --to-destination "127.0.0.1:$DOH_PORT"
-
-# Optional QUIC (UDP/443) drop on TUN interface
-if [[ "$DROP_QUIC" == "1" ]]; then
-  iptables -I OUTPUT 1 -o "$TUN_IFACE" -p udp --dport 443 -j DROP
+# Redirect fake DNS IP to local DoH UDP proxy (+ optional QUIC drop)
+if command -v iptables >/dev/null 2>&1; then
+  FW_BACKEND="iptables"
+  iptables -t nat -I OUTPUT 1 -d "$FAKE_DNS_IP" -p udp --dport 53 -j DNAT --to-destination "127.0.0.1:$DOH_PORT"
+  iptables -t nat -I OUTPUT 1 -d "$FAKE_DNS_IP" -p tcp --dport 53 -j DNAT --to-destination "127.0.0.1:$DOH_PORT"
+  if [[ "$DROP_QUIC" == "1" ]]; then
+    iptables -I OUTPUT 1 -o "$TUN_IFACE" -p udp --dport 443 -j DROP
+  fi
+elif command -v nft >/dev/null 2>&1; then
+  FW_BACKEND="nft"
+  nft delete table ip goodtunnel_nat 2>/dev/null || true
+  nft -f - <<EOF
+table ip goodtunnel_nat {
+  chain output {
+    type nat hook output priority -100; policy accept;
+    ip daddr $FAKE_DNS_IP udp dport 53 dnat to 127.0.0.1:$DOH_PORT
+    ip daddr $FAKE_DNS_IP tcp dport 53 dnat to 127.0.0.1:$DOH_PORT
+  }
+}
+EOF
+  if [[ "$DROP_QUIC" == "1" ]]; then
+    nft delete table ip goodtunnel_filter 2>/dev/null || true
+    nft -f - <<EOF
+table ip goodtunnel_filter {
+  chain output {
+    type filter hook output priority 0; policy accept;
+    oifname "$TUN_IFACE" udp dport 443 drop
+  }
+}
+EOF
+  fi
+else
+  echo "ERROR: Ne iptables ne de nft (nftables) bulunamadi."
+  exit 1
 fi
 
 # Configure system DNS to fake DNS IP
@@ -186,11 +231,13 @@ echo "GOODTUNNEL_TUN_READY"
 # Supervise children and parent PID
 while true; do
   if ! kill -0 "$CIADPI_PID" 2>/dev/null; then
-    echo "ERROR: ciadpi sureci beklenmedik sekilde sonlandi."
+    LAST_CIADPI="$(tail -n 3 "$CIADPI_LOG" 2>/dev/null | tr '\n' ' ' || true)"
+    echo "ERROR: ciadpi sureci beklenmedik sekilde sonlandi. ${LAST_CIADPI}"
     exit 1
   fi
   if ! kill -0 "$HEV_PID" 2>/dev/null; then
-    echo "ERROR: hev-socks5-tunnel sureci beklenmedik sekilde sonlandi."
+    LAST_HEV="$(tail -n 3 "$HEV_LOG" 2>/dev/null | tr '\n' ' ' || true)"
+    echo "ERROR: hev-socks5-tunnel sureci beklenmedik sekilde sonlandi. ${LAST_HEV}"
     exit 1
   fi
   if [[ -n "$PARENT_PID" ]] && ! kill -0 "$PARENT_PID" 2>/dev/null; then

@@ -131,6 +131,11 @@ export interface LiveStatsSnapshot {
   lastError: string | null;
 }
 
+export interface BugReportResult {
+  text: string;
+  savedPath: string | null;
+}
+
 export interface InitialAppData {
   config: AppConfig;
   state: EngineStateSnapshot;
@@ -162,6 +167,7 @@ export const api = {
   clearDnsLogs: () => invoke<void>("clear_dns_logs"),
   getDiagnosticEvents: () => invoke<DiagnosticEvent[]>("get_diagnostic_events"),
   clearDiagnosticEvents: () => invoke<void>("clear_diagnostic_events"),
+  generateBugReport: () => invoke<BugReportResult>("generate_bug_report"),
   openReleasesPage: () => invoke<void>("open_releases_page"),
   onScanProgress: (handler: (evt: ScanProgressEvent) => void): Promise<UnlistenFn> =>
     listen<ScanProgressEvent>("scan-progress", (event) => handler(event.payload)),

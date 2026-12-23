@@ -15,6 +15,8 @@ export interface DiagnosticsViewState {
   scanProgress: ScanProgressEvent | null;
   evaluations: ProfileEvaluation[];
   showTargets: boolean;
+  lastReportText: string | null;
+  lastReportPath: string | null;
 }
 
 export interface DiagnosticsViewHandlers {
@@ -29,6 +31,7 @@ export interface DiagnosticsViewHandlers {
   onClearDnsLogs: () => void;
   onClearEvents: () => void;
   onCopyEvents: () => void;
+  onGenerateBugReport: () => void;
 }
 
 export function renderDiagnosticsView(
@@ -207,6 +210,28 @@ export function renderDiagnosticsView(
 
     <div class="card">
       <div class="row-between">
+        <div>
+          <div class="card-title">Sorun Bildir &amp; Hata Raporu</div>
+          <div class="card-desc">
+            Dağıtım, araç kontrolleri, son test sonuçları ve motor loglarını tek dosyada toplar (DNS site isimlerini eklemez).
+          </div>
+        </div>
+        <button id="btn-gen-report" class="btn btn-primary">Raporu Kopyala &amp; Kaydet</button>
+      </div>
+      ${
+        viewState.lastReportPath
+          ? `<div class="banner ok">Masaüstüne kaydedildi &amp; panoya kopyalandı: <span class="mono">${escapeHtml(viewState.lastReportPath)}</span></div>`
+          : ""
+      }
+      ${
+        viewState.lastReportText
+          ? `<textarea readonly style="min-height:150px;">${escapeHtml(viewState.lastReportText)}</textarea>`
+          : ""
+      }
+    </div>
+
+    <div class="card">
+      <div class="row-between">
         <div class="card-title">Tanılama Olay Günlüğü (${events.length})</div>
         <div class="row">
           <button id="btn-copy-events" class="btn btn-sm">Kopyala</button>
@@ -268,4 +293,5 @@ export function renderDiagnosticsView(
   container.querySelector("#btn-clear-dns")?.addEventListener("click", handlers.onClearDnsLogs);
   container.querySelector("#btn-clear-events")?.addEventListener("click", handlers.onClearEvents);
   container.querySelector("#btn-copy-events")?.addEventListener("click", handlers.onCopyEvents);
+  container.querySelector("#btn-gen-report")?.addEventListener("click", handlers.onGenerateBugReport);
 }

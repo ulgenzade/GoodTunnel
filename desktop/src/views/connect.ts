@@ -16,6 +16,7 @@ export interface ConnectViewHandlers {
   onDnsChange: (presetId: string) => void;
   onDropQuicChange: (val: boolean) => void;
   onCopyText: (text: string, label: string) => void;
+  onGenerateBugReport: () => void;
 }
 
 export function renderConnectView(
@@ -59,7 +60,10 @@ export function renderConnectView(
 
     ${
       state.lastError
-        ? `<div class="banner error">${escapeHtml(state.lastError)}</div>`
+        ? `<div class="banner error row-between">
+             <span>${escapeHtml(state.lastError)}</span>
+             <button id="btn-error-report" class="btn btn-sm btn-danger">Hata Raporu Al</button>
+           </div>`
         : ""
     }
 
@@ -180,6 +184,7 @@ export function renderConnectView(
   `;
 
   container.querySelector("#btn-power")?.addEventListener("click", handlers.onToggleConnect);
+  container.querySelector("#btn-error-report")?.addEventListener("click", handlers.onGenerateBugReport);
   container.querySelector("#mode-proxy")?.addEventListener("click", () => handlers.onModeChange("proxy"));
   container.querySelector("#mode-tun")?.addEventListener("click", () => handlers.onModeChange("tun"));
   container.querySelector("#sel-profile")?.addEventListener("change", (e) => {

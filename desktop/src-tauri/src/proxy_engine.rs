@@ -4,9 +4,33 @@ use crate::config::{
 use crate::models::{DpiProfile, DpiRoutingMode};
 use crate::sidecar::{resolve_binary, write_hosts_file};
 use crate::system_proxy::{enable_system_proxy, restore_system_proxy, ProxyBackup};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
+use tokio::sync::Mutex;
+
+const STDERR_LOG_MAX: usize = 40;
+
+fn spawn_stderr_collector(stderr: Option<tokio::process::ChildStderr>, sink: Arc<Mutex<VecDeque<String>>>, label: &'static str) {
+    let Some(stderr) = stderr else { return };
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(stderr).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let mut guard = sink.lock().await;
+            if guard.len() >= STDERR_LOG_MAX {
+                guard.pop_front();
+            }
+            guard.push_back(format!("[{label}] {trimmed}"));
+        }
+    });
+}
 
 pub struct ProxySession {
     child: Child,
@@ -22,6 +46,7 @@ impl ProxySession {
         routing_mode: DpiRoutingMode,
         bypass_domains: &[String],
         resource_dir: Option<&Path>,
+        stderr_log: Arc<Mutex<VecDeque<String>>>,
     ) -> Result<Self, String> {
         let ciadpi_bin = resolve_binary("ciadpi", resource_dir).ok_or_else(|| {
             "ciadpi yürütülebilir dosyası bulunamadı. Linux derlemesinde paketlenir veya PATH içinde olmalıdır.".to_string()
@@ -49,6 +74,8 @@ impl ProxySession {
             .kill_on_drop(true)
             .spawn()
             .map_err(|e| format!("ciadpi başlatılamadı: {e}"))?;
+
+        spawn_stderr_collector(child.stderr.take(), stderr_log, "ciadpi");
 
         if !await_socks5_ready(SOCKS_HOST, port, 2500).await {
             let _ = child.kill().await;
