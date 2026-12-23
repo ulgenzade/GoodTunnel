@@ -788,7 +788,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         searchQuery: String? = null
     ) {
         val viaTunnel = VpnStateHolder.state.value is VpnState.Connected
-        val proxyPort = if (viaTunnel) GoodTunnelVpnService.SOCKS_PORT else null
+        val proxyPort = if (viaTunnel) GoodTunnelVpnService.currentActiveSocksPortOrNull() else null
         speedTestServerJob?.cancel()
         actionState.update { it.copy(isLoadingSpeedTestServers = true) }
         speedTestServerJob = viewModelScope.launch {
@@ -816,6 +816,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.setDropQuicOverride(enabled)
             NativeEngineBridge.setDropQuic(enabled)
+            GoodTunnelVpnService.updateActiveDropQuicIfRunning(enabled)
             val currentVpn = VpnStateHolder.state.value as? VpnState.Connected
             if (currentVpn != null) {
                 VpnStateHolder.updateState(currentVpn.copy(dropQuic = enabled))
@@ -1452,7 +1453,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val connectedVpn = currentVpn as? VpnState.Connected
         val isDifferentActiveProfile = connectedVpn != null && connectedVpn.profileId != profile.id
-        val displayProfileName = if (isDifferentActiveProfile && connectedVpn != null) {
+        val displayProfileName = if (connectedVpn != null && connectedVpn.profileId != profile.id) {
             "${connectedVpn.profileName} (Aktif VPN)"
         } else {
             profile.name
@@ -1471,11 +1472,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             try {
-                if (connectedVpn != null) {
+                val activePort = GoodTunnelVpnService.currentActiveSocksPortOrNull()
+                if (connectedVpn != null && activePort != null) {
                     val targetResults = withContext(Dispatchers.IO) {
                         selector.runTargetSuite(
                             targets = targets,
-                            socksProxyPort = GoodTunnelVpnService.SOCKS_PORT,
+                            socksProxyPort = activePort,
                             dohPreset = dohPreset,
                             customDohUrl = customDohUrl
                         )
@@ -1573,7 +1575,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (actionState.value.isRunningSpeedTest || speedTestJob?.isActive == true) return
         val runId = speedTestRunId.incrementAndGet()
         val viaTunnel = VpnStateHolder.state.value is VpnState.Connected
-        val proxyPort = if (viaTunnel) GoodTunnelVpnService.SOCKS_PORT else null
+        val proxyPort = if (viaTunnel) GoodTunnelVpnService.currentActiveSocksPortOrNull() else null
         val provider = actionState.value.selectedSpeedTestProvider
         val selectedServer = actionState.value.selectedSpeedTestServer
         speedTestJob = viewModelScope.launch {
@@ -1791,9 +1793,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val profile = repository.profiles.value.firstOrNull { it.id == profileId }
                 val prepareIntent = VpnService.prepare(getApplication())
                 if (prepareIntent == null) {
-                    val dropQuic = repository.dropQuicOverride.value
-                        ?: profile?.udp?.dropQuic
-                        ?: false
+                    val dropQuic = repository.dropQuicOverride.value ?: true
                     GoodTunnelVpnService.start(
                         context = getApplication(),
                         profileId = profileId,
@@ -1817,7 +1817,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun runLeakTest() {
         if (actionState.value.isLeakTestRunning) return
         val isVpnActive = VpnStateHolder.state.value is VpnState.Connected
-        val socksProxyPort = if (isVpnActive) GoodTunnelVpnService.SOCKS_PORT else null
+        val socksProxyPort = if (isVpnActive) GoodTunnelVpnService.currentActiveSocksPortOrNull() else null
         val dohPreset = DohPreset.fromId(repository.selectedDnsPresetId.value)
         val customDohUrl = if (dohPreset == DohPreset.CUSTOM) {
             repository.customDohUrl.value.takeIf { it.isNotBlank() }

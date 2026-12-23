@@ -409,9 +409,7 @@ class ProfileRepository(context: Context) {
 
     suspend fun getDropQuicEnabled(): Boolean {
         if (_profiles.value.isEmpty()) initialize()
-        return _dropQuicOverride.value
-            ?: getProfileById(_selectedProfileId.value)?.udp?.dropQuic
-            ?: false
+        return _dropQuicOverride.value ?: true
     }
 
     suspend fun setDropQuicEnabled(enabled: Boolean) = setDropQuicOverride(enabled)
@@ -913,12 +911,17 @@ class ProfileRepository(context: Context) {
             "-W", "--tls-timeout",
             "-B", "--copy",
             "--tls-sni",
-            "--sni-dom"
+            "--sni-dom",
+            "--cache-ttl",
+            "--tcp-timeout",
+            "-/",
+            "--cache-merge"
         )
 
         private val BOOLEAN_FLAGS = setOf(
             "-S", "--drop-sack",
             "-Y", "--md5sig",
+            "-Z", "--wait-send",
             "-1", "-2", "-3", "-4", "-5", "-6", "-7", "-8", "-9"
         )
 
@@ -1190,10 +1193,17 @@ class ProfileRepository(context: Context) {
     }
 
     private fun loadPrefsLocked(): ProfilePreferencesSnapshot {
-        val raw = EncryptedStorage.readEncryptedText(prefsFile) ?: return ProfilePreferencesSnapshot()
+        val raw = EncryptedStorage.readEncryptedText(prefsFile)
+            ?: return ProfilePreferencesSnapshot()
         return runCatching {
             val loaded = json.decodeFromString<ProfilePreferencesSnapshot>(raw)
+            val normalizedProfileId = if (loaded.selectedProfileId == "tr-omni-bypass") {
+                ProfilePreferencesSnapshot.DEFAULT_PROFILE_ID
+            } else {
+                loaded.selectedProfileId
+            }
             loaded.copy(
+                selectedProfileId = normalizedProfileId,
                 networkProfileCache = trimNetworkCacheLru(LinkedHashMap(loaded.networkProfileCache)),
                 bypassDomains = loaded.bypassDomains.mapNotNull { sanitizeDomainRule(it) }.distinct(),
                 enabledAdBlockListIds = AdBlockFilterPresets.migrateLegacyEnabledIds(loaded.enabledAdBlockListIds)

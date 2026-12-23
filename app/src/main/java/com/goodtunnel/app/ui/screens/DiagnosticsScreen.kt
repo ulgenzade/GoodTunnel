@@ -166,6 +166,7 @@ fun DiagnosticsScreen(
     onRefreshSpeedTestServers: () -> Unit = {},
     onSearchSpeedTestServers: (String?) -> Unit = {},
     onAddBypassDomain: (String) -> Unit = {},
+    onAllowAdBlockDomain: (String) -> Unit = {},
     focusSection: DiagnosticsSection = DiagnosticsSection.STRATEGY,
     focusSectionTrigger: Int = 0,
     modifier: Modifier = Modifier
@@ -180,6 +181,7 @@ fun DiagnosticsScreen(
         uiState.diagnosticEvents.asReversed()
     }
     var domainInput by rememberSaveable { mutableStateOf("") }
+    var isDefaultTargetsExpanded by rememberSaveable { mutableStateOf(false) }
     var isProbeListExpanded by rememberSaveable { mutableStateOf(false) }
     var isLiveDnsExpanded by rememberSaveable { mutableStateOf(false) }
     val passedProbeCount = remember(uiState.probeResults) {
@@ -437,11 +439,68 @@ fun DiagnosticsScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "Özel Test Siteleri",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        val defaultTargets = remember { SmartProfileSelector.defaultTargets() }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Test Siteleri (${defaultTargets.size} varsayılan + ${uiState.customTestDomains.size} özel)",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = { isDefaultTargetsExpanded = !isDefaultTargetsExpanded }
+                            ) {
+                                Text(
+                                    text = if (isDefaultTargetsExpanded) "Gizle" else "15 Siteyi Gör",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+
+                        if (isDefaultTargetsExpanded) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Her strateji taramasında otomatik yoklanan 15 varsayılan hedef:",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        defaultTargets.forEach { target ->
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant
+                                            ) {
+                                                Text(
+                                                    text = if (target.requiresUdp) "${target.host} · UDP" else target.host,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -624,7 +683,8 @@ fun DiagnosticsScreen(
                 isExpanded = isLiveDnsExpanded,
                 onToggleExpand = { isLiveDnsExpanded = !isLiveDnsExpanded },
                 onClear = onClearLiveDns,
-                onAddBypassDomain = onAddBypassDomain
+                onAddBypassDomain = onAddBypassDomain,
+                onAllowAdBlockDomain = onAllowAdBlockDomain
             )
         }
 
@@ -2682,7 +2742,8 @@ private fun LiveDnsMonitorCard(
     isExpanded: Boolean,
     onToggleExpand: () -> Unit,
     onClear: () -> Unit,
-    onAddBypassDomain: (String) -> Unit = {}
+    onAddBypassDomain: (String) -> Unit = {},
+    onAllowAdBlockDomain: (String) -> Unit = {}
 ) {
     val recentEntries = remember(entries) { entries.take(20) }
     val arrowRotation by animateFloatAsState(
@@ -2799,7 +2860,8 @@ private fun LiveDnsMonitorCard(
                         recentEntries.forEach { entry ->
                             LiveDnsEntryRow(
                                 entry = entry,
-                                onAddBypass = { onAddBypassDomain(entry.domain) }
+                                onAddBypass = { onAddBypassDomain(entry.domain) },
+                                onAllowAdBlock = { onAllowAdBlockDomain(entry.domain) }
                             )
                         }
                     }
@@ -2812,7 +2874,8 @@ private fun LiveDnsMonitorCard(
 @Composable
 private fun LiveDnsEntryRow(
     entry: LiveDnsEntry,
-    onAddBypass: () -> Unit = {}
+    onAddBypass: () -> Unit = {},
+    onAllowAdBlock: () -> Unit = {}
 ) {
     val (badgeText, badgeColor) = when {
         entry.blocked -> "Engellendi" to MaterialTheme.colorScheme.error
@@ -2873,13 +2936,13 @@ private fun LiveDnsEntryRow(
                 }
 
                 Surface(
-                    onClick = onAddBypass,
+                    onClick = if (entry.blocked) onAllowAdBlock else onAddBypass,
                     shape = RoundedCornerShape(999.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Text(
-                        text = "+ İstisna",
+                        text = if (entry.blocked) "İzin Ver" else "+ İstisna",
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Medium,

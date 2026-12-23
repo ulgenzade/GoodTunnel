@@ -2,12 +2,17 @@ package com.goodtunnel.app.dns
 
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.URI
 import java.net.URL
 import java.nio.ByteBuffer
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLSocketFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -277,7 +282,8 @@ object DohResolver {
         dnsQuery: ByteArray,
         preset: DohPreset = DohPreset.CLOUDFLARE,
         timeoutMs: Int = 3500,
-        customEndpointUrl: String? = null
+        customEndpointUrl: String? = null,
+        socketProtector: ((Socket) -> Boolean)? = null
     ): Result<ByteArray> = withContext(Dispatchers.IO) {
         runCatching {
             require(dnsQuery.size in 12..65535) { "Geçersiz DNS sorgu boyutu" }
@@ -287,35 +293,73 @@ object DohResolver {
                 else -> preset.dohUrl
             }
             val url = URL(resolvedEndpoint)
-            val connection = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
-                instanceFollowRedirects = false
-                doOutput = true
-                useCaches = false
-                setRequestProperty("Content-Type", "application/dns-message")
-                setRequestProperty("Accept", "application/dns-message")
-            }
             try {
-                connection.outputStream.use { out ->
-                    out.write(dnsQuery)
-                    out.flush()
-                }
-                val code = connection.responseCode
-                if (code !in 200..299) {
-                    error("DoH HTTP hatası: $code")
-                }
-                val responseBytes = connection.inputStream.use { input ->
-                    readBoundedBytes(input, MAX_DOH_RESPONSE_BYTES)
-                }
-                if (responseBytes.size !in 12..65535) {
-                    error("Geçersiz DoH yanıt boyutu: ${responseBytes.size}")
-                }
-                responseBytes
-            } finally {
-                connection.disconnect()
+                executeWirePost(
+                    url = url,
+                    dnsQuery = dnsQuery,
+                    timeoutMs = timeoutMs,
+                    keepAlive = true,
+                    socketProtector = socketProtector
+                )
+            } catch (_: java.io.IOException) {
+                // Keep-Alive havuzundaki bayat TLS bağlantısı sıfırlandıysa temiz soketle 1 kez dene.
+                executeWirePost(
+                    url = url,
+                    dnsQuery = dnsQuery,
+                    timeoutMs = timeoutMs,
+                    keepAlive = false,
+                    socketProtector = socketProtector
+                )
             }
+        }
+    }
+
+    private fun executeWirePost(
+        url: URL,
+        dnsQuery: ByteArray,
+        timeoutMs: Int,
+        keepAlive: Boolean,
+        socketProtector: ((Socket) -> Boolean)?
+    ): ByteArray {
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            if (this is HttpsURLConnection && socketProtector != null) {
+                sslSocketFactory = createProtectedSslSocketFactory(socketProtector)
+            }
+            requestMethod = "POST"
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            instanceFollowRedirects = false
+            doOutput = true
+            useCaches = false
+            setRequestProperty("Content-Type", "application/dns-message")
+            setRequestProperty("Accept", "application/dns-message")
+            setRequestProperty("Connection", if (keepAlive) "keep-alive" else "close")
+        }
+        return try {
+            connection.outputStream.use { out ->
+                out.write(dnsQuery)
+                out.flush()
+            }
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                runCatching { connection.errorStream?.close() }
+                runCatching { connection.disconnect() }
+                error("DoH HTTP hatası: $code")
+            }
+            val responseBytes = connection.inputStream.use { input ->
+                readBoundedBytes(input, MAX_DOH_RESPONSE_BYTES)
+            }
+            if (responseBytes.size !in 12..65535) {
+                error("Geçersiz DoH yanıt boyutu: ${responseBytes.size}")
+            }
+            if (!keepAlive) {
+                runCatching { connection.disconnect() }
+            }
+            responseBytes
+        } catch (t: Throwable) {
+            runCatching { connection.errorStream?.close() }
+            runCatching { connection.disconnect() }
+            throw t
         }
     }
 
@@ -420,6 +464,79 @@ object DohResolver {
             output.write(buffer, 0, read)
         }
         return output.toByteArray()
+    }
+
+    internal fun createProtectedSslSocketFactory(
+        protectSocket: (Socket) -> Boolean
+    ): SSLSocketFactory = ProtectedSslSocketFactory(protectSocket)
+
+    private class ProtectedSslSocketFactory(
+        private val protectSocket: (Socket) -> Boolean,
+        private val delegate: SSLSocketFactory = getDefault() as SSLSocketFactory
+    ) : SSLSocketFactory() {
+        override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
+
+        override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
+
+        override fun createSocket(): Socket {
+            val socket = delegate.createSocket()
+            if (!protectSocket(socket)) {
+                runCatching { socket.close() }
+                throw IOException("VPN DoH soket koruması başarısız")
+            }
+            return socket
+        }
+
+        override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket {
+            if (!protectSocket(s)) {
+                if (autoClose) runCatching { s.close() }
+                throw IOException("VPN DoH soket koruması başarısız")
+            }
+            return delegate.createSocket(s, host, port, autoClose)
+        }
+
+        override fun createSocket(host: String, port: Int): Socket =
+            connectProtected(InetSocketAddress(host, port), host, port, localAddr = null)
+
+        override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+            connectProtected(InetSocketAddress(host, port), host, port, InetSocketAddress(localHost, localPort))
+
+        override fun createSocket(host: InetAddress, port: Int): Socket =
+            connectProtected(InetSocketAddress(host, port), host.hostName, port, localAddr = null)
+
+        override fun createSocket(
+            address: InetAddress,
+            port: Int,
+            localAddress: InetAddress,
+            localPort: Int
+        ): Socket = connectProtected(
+            InetSocketAddress(address, port),
+            address.hostName,
+            port,
+            InetSocketAddress(localAddress, localPort)
+        )
+
+        private fun connectProtected(
+            remoteAddr: InetSocketAddress,
+            host: String,
+            port: Int,
+            localAddr: InetSocketAddress?
+        ): Socket {
+            val raw = Socket()
+            try {
+                if (localAddr != null) {
+                    raw.bind(localAddr)
+                }
+                if (!protectSocket(raw)) {
+                    throw IOException("VPN DoH soket koruması başarısız")
+                }
+                raw.connect(remoteAddr)
+                return delegate.createSocket(raw, host, port, true)
+            } catch (t: Throwable) {
+                runCatching { raw.close() }
+                throw t
+            }
+        }
     }
 
     private fun skipDnsName(buf: ByteBuffer) {

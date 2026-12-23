@@ -23,7 +23,7 @@
     "id": "tr-genel-1",
     "name": "TR Genel-1 (Varsayılan)",
     "description": "Türkiye geneli ISS ve mobil hatlar için HTTP başlık + TLS kayıt bölme profili.",
-    "ciadpiArgs": ["--split", "1+s", "--disorder", "3+s", "--tlsrec", "3+s", "--mod-http", "h,d"],
+    "ciadpiArgs": ["--split", "1", "--disorder", "3+s", "--tlsrec", "3+s", "--mod-http", "h,d"],
     "udp": {
       "mode": "udp",
       "dropQuic": false
@@ -98,8 +98,8 @@
     "schemaVersion": 1,
     "id": "tr-alt-5",
     "name": "TR Alt-5",
-    "description": "1+s split + TLS record bölme ve HTTP modifikasyonu uygulayan alternatif profil.",
-    "ciadpiArgs": ["--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d"],
+    "description": "İlk bayt split + TLS record bölme ve HTTP modifikasyonu uygulayan hızlı profil.",
+    "ciadpiArgs": ["--split", "1", "--tlsrec", "1+s", "--mod-http", "h,d"],
     "udp": {
       "mode": "udp",
       "dropQuic": false
@@ -117,8 +117,8 @@
     "schemaVersion": 1,
     "id": "tr-alt-6",
     "name": "TR Alt-6 (Düşük Gecikme)",
-    "description": "Yalnızca 1+s TCP split ve TLS record bölme uygulayan hafif düşük gecikme profili.",
-    "ciadpiArgs": ["--split", "1+s", "--tlsrec", "1+s"],
+    "description": "Yalnızca ilk bayt TCP split ve TLS record bölme uygulayan en hızlı düşük gecikme profili.",
+    "ciadpiArgs": ["--split", "1", "--tlsrec", "1+s"],
     "udp": {
       "mode": "udp",
       "dropQuic": false
@@ -137,7 +137,7 @@
     "id": "tr-auto-torst",
     "name": "TR Akıllı Desync (Auto-Torst)",
     "description": "Bağlantı sıfırlanırsa otomatik yedek stratejiye geçen akıllı TCP/TLS ayrıştırma profili.",
-    "ciadpiArgs": ["--split", "1", "--disorder", "3+s", "--mod-http", "h,d", "--auto", "torst", "--tlsrec", "1+s"],
+    "ciadpiArgs": ["--split", "1", "--tlsrec", "1+s", "--mod-http", "h,d", "--auto", "torst", "--disorder", "3+s", "--tlsrec", "3+s"],
     "udp": {
       "mode": "udp",
       "dropQuic": true
@@ -156,7 +156,7 @@
     "id": "tr-mobil-ttl",
     "name": "TR Mobil & Kablonet (TTL)",
     "description": "Mobil hatlar ve Kablonet için sahte paket + TTL tabanlı hafif ayrıştırma profili.",
-    "ciadpiArgs": ["--fake", "-1", "--ttl", "4", "--split", "1+s", "--auto", "torst"],
+    "ciadpiArgs": ["--fake", "-1", "--ttl", "5", "--split", "1+s", "--tlsrec", "1+s"],
     "udp": {
       "mode": "udp",
       "dropQuic": true

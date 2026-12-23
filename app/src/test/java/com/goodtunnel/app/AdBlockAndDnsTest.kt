@@ -9,6 +9,7 @@ import com.goodtunnel.app.dns.DohPreset
 import com.goodtunnel.app.dns.DohResolver
 import com.goodtunnel.app.dns.LocalDohProxy
 import com.goodtunnel.app.profile.ProfilePreferencesSnapshot
+import com.goodtunnel.app.profile.ProfileRepository
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import org.junit.After
@@ -258,5 +259,78 @@ class AdBlockAndDnsTest {
         AdBlockEngine.resumeNow()
         assertFalse(AdBlockEngine.isPaused())
         assertTrue(AdBlockEngine.shouldBlock("ads.doubleclick.net"))
+    }
+
+    @Test
+    fun localDohProxyAnswersAaaaAndHttpsWithNoData() {
+        fun buildSampleDnsQuery(txHi: Int, txLo: Int, qtype: Int): ByteArray {
+            val out = java.io.ByteArrayOutputStream()
+            // Header: TxID, Flags(RD=1), QDCOUNT=1, AN/NS/AR=0
+            out.write(txHi)
+            out.write(txLo)
+            out.write(0x01)
+            out.write(0x00)
+            out.write(0x00); out.write(0x01)
+            out.write(0x00); out.write(0x00)
+            out.write(0x00); out.write(0x00)
+            out.write(0x00); out.write(0x00)
+            // Question: example.com
+            out.write(7); out.write("example".toByteArray(Charsets.US_ASCII))
+            out.write(3); out.write("com".toByteArray(Charsets.US_ASCII))
+            out.write(0)
+            // QTYPE & QCLASS=IN(1)
+            out.write((qtype ushr 8) and 0xFF)
+            out.write(qtype and 0xFF)
+            out.write(0x00); out.write(0x01)
+            return out.toByteArray()
+        }
+
+        val aaaaQuery = buildSampleDnsQuery(0x12, 0x34, 28)
+        assertEquals(28, LocalDohProxy.parseQueryType(aaaaQuery))
+        val aaaaReply = LocalDohProxy.buildNoDataDnsResponse(aaaaQuery)
+        assertNotNull(aaaaReply)
+        assertEquals(0x12, aaaaReply!![0].toInt() and 0xFF)
+        assertEquals(0x34, aaaaReply[1].toInt() and 0xFF)
+        assertEquals(0x81, aaaaReply[2].toInt() and 0xFF) // QR=1, RD=1
+        assertEquals(0x80, aaaaReply[3].toInt() and 0xFF) // RA=1, RCODE=0 (NOERROR)
+        assertEquals(1, ((aaaaReply[4].toInt() and 0xFF) shl 8) or (aaaaReply[5].toInt() and 0xFF))
+        assertEquals(0, ((aaaaReply[6].toInt() and 0xFF) shl 8) or (aaaaReply[7].toInt() and 0xFF))
+        assertEquals(aaaaQuery.size, aaaaReply.size)
+
+        val httpsQuery = buildSampleDnsQuery(0xAB, 0xCD, 65)
+        assertEquals(65, LocalDohProxy.parseQueryType(httpsQuery))
+        val httpsReply = LocalDohProxy.buildNoDataDnsResponse(httpsQuery)
+        assertNotNull(httpsReply)
+        assertEquals(0xAB, httpsReply!![0].toInt() and 0xFF)
+        assertEquals(0xCD, httpsReply[1].toInt() and 0xFF)
+        assertEquals(0x80, httpsReply[3].toInt() and 0xFF)
+        assertEquals(0, ((httpsReply[6].toInt() and 0xFF) shl 8) or (httpsReply[7].toInt() and 0xFF))
+    }
+
+    @Test
+    fun sanitizerPreservesMultiStageAutoFallbackAndTimeoutFlags() {
+        val fallbackArgs = listOf(
+            "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d", "--auto", "torst,redirect,ssl_err",
+            "--disorder", "3+s", "--tlsrec", "3+s", "--mod-http", "h,d", "--auto", "torst,redirect,ssl_err",
+            "--oob", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d", "--auto", "torst,redirect,ssl_err",
+            "--fake", "-1", "--ttl", "5", "--split", "1+s", "--tlsrec", "1+s",
+            "-/", "24", "-W", "3:1:1", "--tcp-timeout", "5000"
+        )
+        val sanitized = ProfileRepository.sanitizeCiadpiArgs(fallbackArgs)
+        assertEquals(fallbackArgs, sanitized)
+    }
+
+    @Test
+    fun localDohProxySelectsSecondaryFailoverPreset() {
+        assertEquals(DohPreset.GOOGLE, LocalDohProxy.fallbackPresetFor(DohPreset.CLOUDFLARE))
+        assertEquals(DohPreset.CLOUDFLARE, LocalDohProxy.fallbackPresetFor(DohPreset.GOOGLE))
+        assertNull(LocalDohProxy.fallbackPresetFor(DohPreset.QUAD9))
+        assertNull(LocalDohProxy.fallbackPresetFor(DohPreset.MULLVAD))
+        assertNull(
+            LocalDohProxy.fallbackPresetFor(
+                DohPreset.CLOUDFLARE,
+                customEndpointUrl = "https://dns.example.org/dns-query"
+            )
+        )
     }
 }

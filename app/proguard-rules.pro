@@ -38,6 +38,20 @@
 -keepclasseswithmembers class com.goodtunnel.app.profile.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keep,includedescriptorclasses class com.goodtunnel.app.adblock.**$$serializer { *; }
+-keepclassmembers class com.goodtunnel.app.adblock.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.goodtunnel.app.adblock.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class com.goodtunnel.app.diagnostics.**$$serializer { *; }
+-keepclassmembers class com.goodtunnel.app.diagnostics.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.goodtunnel.app.diagnostics.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
 
 # Strip verbose, debug, and info logs in release builds
 -assumenosideeffects class android.util.Log {

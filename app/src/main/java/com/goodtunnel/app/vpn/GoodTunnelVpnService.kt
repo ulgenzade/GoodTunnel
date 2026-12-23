@@ -287,16 +287,42 @@ class GoodTunnelVpnService : VpnService() {
             return@withLock
         }
 
-        val proxyArgs = buildProxyArgs(profile)
-        val proxyCode = NativeEngineBridge.startProxy(proxyArgs, socketProtector)
-        if (proxyCode != 0) {
-            val errMsg = getString(R.string.vpn_error_proxy_start_failed, proxyCode)
+        activeSocksPort = 0
+        var boundSocksPort = 0
+        var lastProxyCode = -99
+        val requireSocketProtect = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && isLockdownEnabled
+
+        for (attempt in 1..MAX_PROXY_BIND_ATTEMPTS) {
+            val candidatePort = DpiEngineConfigBuilder.allocateRandomLoopbackPort()
+            val proxyArgs = buildProxyArgs(profile, candidatePort, dropQuic)
+            val proxyCode = NativeEngineBridge.startProxy(
+                args = proxyArgs,
+                protector = socketProtector,
+                requireSocketProtect = requireSocketProtect
+            )
+            if (proxyCode != 0) {
+                lastProxyCode = proxyCode
+                break
+            }
+            if (DpiEngineConfigBuilder.awaitSocks5Ready(SOCKS_HOST, candidatePort, maxWaitMs = 1500L)) {
+                boundSocksPort = candidatePort
+                break
+            }
+            lastProxyCode = -99
+            runCatching { NativeEngineBridge.stopProxy() }
+            if (attempt < MAX_PROXY_BIND_ATTEMPTS) {
+                delay(80L)
+            }
+        }
+
+        if (boundSocksPort <= 0) {
+            val errMsg = getString(R.string.vpn_error_proxy_start_failed, lastProxyCode)
             VpnStateHolder.logEvent(
                 level = DiagnosticLevel.ERROR,
                 category = DiagnosticCategory.PROXY_ENGINE,
                 code = "PROXY_START_FAILED",
                 message = errMsg,
-                metadata = mapOf("exitCode" to proxyCode.toString(), "profileId" to profile.id)
+                metadata = mapOf("exitCode" to lastProxyCode.toString(), "profileId" to profile.id)
             )
             closeTunnelResources()
             updateVpnState(VpnState.Error("PROXY_START_FAILED", errMsg))
@@ -305,14 +331,26 @@ class GoodTunnelVpnService : VpnService() {
             return@withLock
         }
 
+        activeSocksPort = boundSocksPort
+
         if (!currentCoroutineContext().isActive || isDestroyed.get()) {
             abortStartLocked()
             return@withLock
         }
 
         if (dnsConfig.enableDoh) {
+            val dohSocketProtector = if (requireSocketProtect) {
+                { sock: java.net.Socket -> this@GoodTunnelVpnService.protect(sock) }
+            } else {
+                null
+            }
             val dohPort = runCatching {
-                localDohProxy.start(dnsConfig.preset, dnsConfig.customEndpointUrl)
+                localDohProxy.start(
+                    preset = dnsConfig.preset,
+                    customEndpointUrl = dnsConfig.customEndpointUrl,
+                    dropQuic = dropQuic,
+                    socketProtector = dohSocketProtector
+                )
             }.getOrElse { error ->
                 VpnStateHolder.logEvent(
                     level = DiagnosticLevel.WARN,
@@ -335,7 +373,7 @@ class GoodTunnelVpnService : VpnService() {
         val tunnelCode = NativeEngineBridge.startTunnel(
             tunFd = tunnelFdForNative,
             socksHost = SOCKS_HOST,
-            socksPort = SOCKS_PORT,
+            socksPort = boundSocksPort,
             udpMode = profile.udp.mode,
             mtu = DEFAULT_MTU
         )
@@ -579,12 +617,11 @@ class GoodTunnelVpnService : VpnService() {
         }
 
         val dnsServers = LinkedHashSet<String>()
-        dnsConfig.bootstrapIp?.let { dnsServers.add(it) }
+        dnsConfig.bootstrapIp
+            ?.takeIf { it.isNotBlank() && !it.contains(':') }
+            ?.let { dnsServers.add(it) }
         dnsServers.add(dnsConfig.preset.primaryIpv4)
         dnsServers.add(dnsConfig.preset.secondaryIpv4)
-        if (dnsConfig.preset.primaryIpv6.isNotBlank()) {
-            dnsServers.add(dnsConfig.preset.primaryIpv6)
-        }
         dnsServers.forEach { server ->
             runCatching { builder.addDnsServer(server) }
         }
@@ -675,19 +712,9 @@ class GoodTunnelVpnService : VpnService() {
         return if (written) hostsFile else null
     }
 
-    private fun buildProxyArgs(profile: DpiProfile): Array<String> {
-        // JNI katmanı (goodtunnel_jni.c) argv[0] = "ciadpi" değerini otomatik başa ekler.
-        val sanitized = ProfileRepository.sanitizeCiadpiArgs(
-            profile.ciadpiArgs.dropWhile { it == "ciadpi" }
-        )
-
-        val args = ArrayList<String>(sanitized.size + 8)
-        args.add("-i")
-        args.add(SOCKS_HOST)
-        args.add("-p")
-        args.add(SOCKS_PORT.toString())
-
-        when (profileRepository.dpiRoutingMode.value) {
+    private fun buildProxyArgs(profile: DpiProfile, socksPort: Int, dropQuic: Boolean): Array<String> {
+        val routingMode = profileRepository.dpiRoutingMode.value
+        val hostsFilePath = when (routingMode) {
             DpiRoutingMode.ONLY_TARGET_DOMAINS -> {
                 val targetDomains = (
                     ProfileRepository.DEFAULT_TARGET_DPI_DOMAINS +
@@ -695,31 +722,24 @@ class GoodTunnelVpnService : VpnService() {
                     )
                     .mapNotNull { ProfileRepository.sanitizeDomainRule(it) }
                     .distinct()
-                val targetFile = writeHostsFile(TARGET_HOSTS_FILENAME, targetDomains)
-                if (targetFile != null) {
-                    // Yalnızca hedeflenen engelli alan adları DPI desync işleminden geçirilir.
-                    args.add("-H")
-                    args.add(targetFile.absolutePath)
-                }
+                writeHostsFile(TARGET_HOSTS_FILENAME, targetDomains)?.absolutePath
             }
 
             DpiRoutingMode.ALL_EXCEPT_BYPASS -> {
                 val bypassDomains = profileRepository.bypassDomains.value
                     .mapNotNull { ProfileRepository.sanitizeDomainRule(it) }
                     .distinct()
-                val bypassFile = writeHostsFile(BYPASS_HOSTS_FILENAME, bypassDomains)
-                if (bypassFile != null) {
-                    // Grup 0: bypass domainleri için desync uygulanmaz (-H), Grup 1 (-A n): kalan trafik profil argümanlarıyla işlenir.
-                    args.add("-H")
-                    args.add(bypassFile.absolutePath)
-                    args.add("-A")
-                    args.add("n")
-                }
+                writeHostsFile(BYPASS_HOSTS_FILENAME, bypassDomains)?.absolutePath
             }
         }
-
-        args.addAll(sanitized)
-        return args.toTypedArray()
+        return DpiEngineConfigBuilder.buildProxyArgs(
+            rawProfileArgs = profile.ciadpiArgs,
+            socksHost = SOCKS_HOST,
+            socksPort = socksPort,
+            routingMode = routingMode,
+            hostsFilePath = hostsFilePath,
+            dropQuic = dropQuic
+        )
     }
 
     private fun isExternalVpnActive(): Boolean {
@@ -810,12 +830,13 @@ class GoodTunnelVpnService : VpnService() {
 
     private fun closeTunnelResources() {
         lastOurDisconnectAtMs = System.currentTimeMillis()
+        activeSocksPort = 0
         statsJob?.cancel()
         statsJob = null
-        runCatching { NativeEngineBridge.setDohPort(0) }
         runCatching { NativeEngineBridge.stopTunnel() }
         runCatching { NativeEngineBridge.stopProxy() }
         runCatching { localDohProxy.stop() }
+        runCatching { NativeEngineBridge.setDohPort(0) }
         runCatching { tunInterface?.close() }
         tunInterface = null
     }
@@ -910,9 +931,21 @@ class GoodTunnelVpnService : VpnService() {
         private const val CHANNEL_ID = "goodtunnel_vpn_channel"
         private const val NOTIFICATION_ID = 1001
 
-        private const val SOCKS_HOST = "127.0.0.1"
-        const val SOCKS_PORT = 1080
-        private const val DEFAULT_MTU = 1500
+        private const val SOCKS_HOST = DpiEngineConfigBuilder.SOCKS_HOST
+        internal const val DEFAULT_SOCKS_PORT = DpiEngineConfigBuilder.DEFAULT_SOCKS_PORT
+        private const val MAX_PROXY_BIND_ATTEMPTS = 3
+
+        @Volatile
+        var activeSocksPort: Int = 0
+            private set
+
+        fun currentActiveSocksPortOrNull(): Int? =
+            activeSocksPort.takeIf { it in 1..65535 }
+
+        internal fun allocateRandomLoopbackPort(excludePort: Int = 0): Int =
+            DpiEngineConfigBuilder.allocateRandomLoopbackPort(excludePort)
+
+        private const val DEFAULT_MTU = DpiEngineConfigBuilder.DEFAULT_TUN_MTU
         private const val STATS_POLL_INTERVAL_MS = 1000L
         private const val STATS_POLL_SCREEN_OFF_MS = 10_000L
         private const val ROAMING_DEBOUNCE_MS = 1500L
@@ -987,6 +1020,26 @@ class GoodTunnelVpnService : VpnService() {
                 text = instance.getString(R.string.vpn_notification_text_connected, current.profileName, resolvedLabel)
             )
         }
+
+        fun updateActiveDropQuicIfRunning(enabled: Boolean) {
+            activeServiceInstance?.localDohProxy?.setDropQuic(enabled)
+        }
+
+        internal fun buildEngineProxyArgs(
+            rawProfileArgs: List<String>,
+            socksHost: String = SOCKS_HOST,
+            socksPort: Int = DEFAULT_SOCKS_PORT,
+            routingMode: DpiRoutingMode = DpiRoutingMode.ALL_EXCEPT_BYPASS,
+            hostsFilePath: String? = null,
+            dropQuic: Boolean = true
+        ): Array<String> = DpiEngineConfigBuilder.buildProxyArgs(
+            rawProfileArgs = rawProfileArgs,
+            socksHost = socksHost,
+            socksPort = socksPort,
+            routingMode = routingMode,
+            hostsFilePath = hostsFilePath,
+            dropQuic = dropQuic
+        )
 
         fun clearActiveDnsCache() {
             activeServiceInstance?.localDohProxy?.clearCache()

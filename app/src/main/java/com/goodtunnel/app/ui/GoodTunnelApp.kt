@@ -1,6 +1,5 @@
 package com.goodtunnel.app.ui
 
-import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -44,7 +43,6 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -75,12 +73,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.goodtunnel.app.BuildConfig
@@ -112,7 +107,6 @@ fun GoodTunnelApp(
     viewModel: MainViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
     var activeTab by rememberSaveable { mutableStateOf(GoodTunnelTab.CONNECT) }
     var diagnosticsFocusSection by remember { mutableStateOf(DiagnosticsSection.STRATEGY) }
     var diagnosticsFocusTrigger by remember { mutableIntStateOf(0) }
@@ -120,28 +114,6 @@ fun GoodTunnelApp(
     var settingsFocusTrigger by remember { mutableIntStateOf(0) }
     var showAdBlockManager by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
-    var autoRetriedPendingPath by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(uiState.pendingInstallApkPath) {
-        if (uiState.pendingInstallApkPath == null) {
-            autoRetriedPendingPath = null
-        }
-    }
-
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        val pendingPath = uiState.pendingInstallApkPath
-        val canInstallPackages = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
-            context.packageManager.canRequestPackageInstalls()
-        if (uiState.availableUpdate != null &&
-            pendingPath != null &&
-            !uiState.isDownloadingUpdate &&
-            canInstallPackages &&
-            autoRetriedPendingPath != pendingPath
-        ) {
-            autoRetriedPendingPath = pendingPath
-            viewModel.retryPendingApkInstall()
-        }
-    }
 
     LaunchedEffect(uiState.snackbarMessage) {
         val msg = uiState.snackbarMessage
@@ -185,9 +157,7 @@ fun GoodTunnelApp(
             ) { tab ->
                 val connectByProfileId: (String) -> Unit = { profileId ->
                     val latest = viewModel.uiState.value
-                    val profile = latest.profiles.firstOrNull { it.id == profileId }
-                    val dropQuic = latest.dropQuicOverride ?: profile?.udp?.dropQuic ?: false
-                    onConnectRequested(profileId, latest.selectedDnsPresetId, dropQuic)
+                    onConnectRequested(profileId, latest.selectedDnsPresetId, latest.effectiveDropQuic)
                 }
 
                 when (tab) {
@@ -280,7 +250,7 @@ fun GoodTunnelApp(
                                 onConnectRequested(
                                     profile.id,
                                     uiState.selectedDnsPresetId,
-                                    uiState.dropQuicOverride ?: profile.udp.dropQuic
+                                    uiState.effectiveDropQuic
                                 )
                                 activeTab = GoodTunnelTab.CONNECT
                             },
@@ -304,7 +274,8 @@ fun GoodTunnelApp(
                             onSelectSpeedTestServer = viewModel::selectSpeedTestServer,
                             onRefreshSpeedTestServers = { viewModel.loadSpeedTestServers() },
                             onSearchSpeedTestServers = { query -> viewModel.loadSpeedTestServers(searchQuery = query) },
-                            onAddBypassDomain = viewModel::addBypassDomain
+                            onAddBypassDomain = viewModel::addBypassDomain,
+                            onAllowAdBlockDomain = viewModel::addAdBlockWhitelistDomain
                         )
                     }
 
@@ -333,6 +304,8 @@ fun GoodTunnelApp(
                             onAutoStartOnBootChange = viewModel::setAutoStartOnBoot,
                             onAddBypassDomain = viewModel::addBypassDomain,
                             onRemoveBypassDomain = viewModel::removeBypassDomain,
+                            onAddCustomTestDomain = viewModel::addCustomTestDomain,
+                            onRemoveCustomTestDomain = viewModel::removeCustomTestDomain,
                             onDpiRoutingModeChange = viewModel::setDpiRoutingMode,
                             onApplyBankingGovPreset = viewModel::applyBankingGovBypassPreset,
                             onApplyGamesShoppingPreset = viewModel::applyGamesShoppingBypassPreset,
@@ -386,12 +359,7 @@ fun GoodTunnelApp(
     if (availableUpdate != null) {
         AppUpdateDialog(
             updateInfo = availableUpdate,
-            isDownloading = uiState.isDownloadingUpdate,
-            downloadProgress = uiState.updateDownloadProgress,
             errorMessage = uiState.updateErrorMessage,
-            hasPendingApkInstall = uiState.pendingInstallApkPath != null,
-            onStartAutoDownload = viewModel::startAutoDownloadAndInstall,
-            onRetryPendingInstall = viewModel::retryPendingApkInstall,
             onOpenManualUpdatePage = viewModel::openManualUpdatePage,
             onDismiss = viewModel::dismissUpdateDialog
         )
@@ -535,12 +503,7 @@ private fun WhatsNewSheet(
 @Composable
 private fun AppUpdateDialog(
     updateInfo: AppUpdateInfo,
-    isDownloading: Boolean,
-    downloadProgress: Float,
     errorMessage: String?,
-    hasPendingApkInstall: Boolean,
-    onStartAutoDownload: () -> Unit,
-    onRetryPendingInstall: () -> Unit,
     onOpenManualUpdatePage: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -555,11 +518,7 @@ private fun AppUpdateDialog(
     ).joinToString(" • ")
 
     AlertDialog(
-        onDismissRequest = {
-            if (!isDownloading) {
-                onDismiss()
-            }
-        },
+        onDismissRequest = onDismiss,
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
@@ -605,25 +564,6 @@ private fun AppUpdateDialog(
                     )
                 }
 
-                if (isDownloading) {
-                    val clampedProgress = downloadProgress.coerceIn(0f, 1f)
-                    val percent = (clampedProgress * 100f).toInt()
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        LinearProgressIndicator(
-                            progress = { clampedProgress },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Text(
-                            text = "İndiriliyor… %$percent",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
                 if (!errorMessage.isNullOrBlank()) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -646,37 +586,12 @@ private fun AppUpdateDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (hasPendingApkInstall) {
-                    Button(
-                        onClick = onRetryPendingInstall,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "Kuruluma Devam Et",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                } else {
-                    Button(
-                        onClick = onStartAutoDownload,
-                        enabled = !isDownloading && updateInfo.apkDownloadUrl != null,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "Oto İndir & Kur",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                OutlinedButton(
+                Button(
                     onClick = onOpenManualUpdatePage,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "GitHub'dan Manuel Kur",
+                        text = "GitHub'dan İndir",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -687,7 +602,7 @@ private fun AppUpdateDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = if (isDownloading) "İndirmeyi İptal Et & Kapat" else "Sonra",
+                        text = "Sonra",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

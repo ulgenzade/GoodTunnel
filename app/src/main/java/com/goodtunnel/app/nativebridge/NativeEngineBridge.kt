@@ -34,9 +34,13 @@ object NativeEngineBridge {
 
     fun isNativeLoaded(): Boolean = nativeLoaded
 
-    fun startProxy(args: Array<String>, protector: SocketProtector): Int {
+    fun startProxy(
+        args: Array<String>,
+        protector: SocketProtector,
+        requireSocketProtect: Boolean = false
+    ): Int {
         if (!nativeLoaded) return ERR_NATIVE_UNAVAILABLE
-        return nativeStartProxy(args, protector)
+        return nativeStartProxy(args, protector, requireSocketProtect)
     }
 
     fun stopProxy() {
@@ -86,7 +90,11 @@ object NativeEngineBridge {
         )
     }
 
-    private external fun nativeStartProxy(args: Array<String>, protector: SocketProtector): Int
+    private external fun nativeStartProxy(
+        args: Array<String>,
+        protector: SocketProtector,
+        requireSocketProtect: Boolean
+    ): Int
     private external fun nativeStopProxy()
     private external fun nativeStartTunnel(
         tunFd: Int,

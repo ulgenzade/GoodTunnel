@@ -7,7 +7,10 @@ import com.goodtunnel.app.dns.DohResolver
 import com.goodtunnel.app.nativebridge.NativeEngineBridge
 import com.goodtunnel.app.nativebridge.SocketProtector
 import com.goodtunnel.app.profile.DpiProfile
+import com.goodtunnel.app.profile.DpiRoutingMode
 import com.goodtunnel.app.profile.ProfileRepository
+import com.goodtunnel.app.vpn.DpiEngineConfigBuilder
+import com.goodtunnel.app.vpn.GoodTunnelVpnService
 import com.goodtunnel.app.vpn.VpnStateHolder
 import java.io.BufferedReader
 import java.io.EOFException
@@ -483,8 +486,19 @@ class SmartProfileSelector(
         networkKeyHash: String,
         customDohUrl: String? = null
     ): ProfileEvaluation {
-        val args = buildTestProxyArgs(profile, testProxyPort)
-        val rc = NativeEngineBridge.startProxy(args, SocketProtector { true })
+        val effectivePort = if (testProxyPort in 1..65535) {
+            testProxyPort
+        } else {
+            DpiEngineConfigBuilder.allocateRandomLoopbackPort(
+                excludePort = GoodTunnelVpnService.activeSocksPort
+            )
+        }
+        val args = buildTestProxyArgs(profile, effectivePort)
+        val rc = NativeEngineBridge.startProxy(
+            args = args,
+            protector = SocketProtector { true },
+            requireSocketProtect = false
+        )
         if (rc != 0) {
             VpnStateHolder.logEvent(
                 level = DiagnosticLevel.WARN,
@@ -503,13 +517,17 @@ class SmartProfileSelector(
         }
 
         return try {
-            val ready = waitForLocalPort(testProxyPort, maxWaitMs = 900L)
+            val ready = DpiEngineConfigBuilder.awaitSocks5Ready(
+                host = DpiEngineConfigBuilder.SOCKS_HOST,
+                port = effectivePort,
+                maxWaitMs = 1200L
+            )
             if (!ready) {
                 VpnStateHolder.logEvent(
                     level = DiagnosticLevel.WARN,
                     category = DiagnosticCategory.SMART_SELECTOR,
                     code = "STRATEGY_SCAN_PROXY_TIMEOUT",
-                    message = "${profile.name} test portu açılmadı ($testProxyPort)",
+                    message = "${profile.name} test portu açılmadı ($effectivePort)",
                     metadata = mapOf("profileId" to profile.id)
                 )
                 ProfileEvaluation(
@@ -523,7 +541,7 @@ class SmartProfileSelector(
                 val results = runTargetSuite(
                     targets = targets,
                     timeoutMs = timeoutMs,
-                    socksProxyPort = testProxyPort,
+                    socksProxyPort = effectivePort,
                     dohPreset = dohPreset,
                     customDohUrl = customDohUrl
                 )
@@ -629,31 +647,16 @@ class SmartProfileSelector(
         )
     }
 
-    private fun buildTestProxyArgs(profile: DpiProfile, testProxyPort: Int): Array<String> {
-        // JNI katmanı (goodtunnel_jni.c) argv[0] = "ciadpi" değerini otomatik başa ekler;
-        // Bionic getopt_long ilk non-option argümanda durduğu için "ciadpi" öneki dışarıda bırakılır.
-        val sanitized = ProfileRepository.sanitizeCiadpiArgs(
-            profile.ciadpiArgs.dropWhile { it == "ciadpi" }
+    private fun buildTestProxyArgs(profile: DpiProfile, testProxyPort: Int): Array<String> =
+        DpiEngineConfigBuilder.buildProxyArgs(
+            rawProfileArgs = profile.ciadpiArgs,
+            socksHost = DpiEngineConfigBuilder.SOCKS_HOST,
+            socksPort = testProxyPort,
+            routingMode = DpiRoutingMode.ALL_EXCEPT_BYPASS,
+            hostsFilePath = null,
+            dropQuic = true,
+            includeAutoFallback = true
         )
-        return (listOf("-i", "127.0.0.1", "-p", testProxyPort.toString()) + sanitized).toTypedArray()
-    }
-
-    private suspend fun waitForLocalPort(port: Int, maxWaitMs: Long = 900L): Boolean {
-        val deadlineNs = System.nanoTime() + maxWaitMs * 1_000_000L
-        while (System.nanoTime() < deadlineNs) {
-            val opened = withContext(Dispatchers.IO) {
-                runCatching {
-                    Socket().use { socket ->
-                        socket.connect(InetSocketAddress("127.0.0.1", port), 150)
-                        true
-                    }
-                }.getOrDefault(false)
-            }
-            if (opened) return true
-            delay(50L)
-        }
-        return false
-    }
 
     private fun parseHttpStatusCode(statusLine: String?): Int? {
         if (statusLine.isNullOrBlank() || !statusLine.startsWith("HTTP/")) return null
@@ -734,7 +737,7 @@ class SmartProfileSelector(
 
     companion object {
         const val DEFAULT_TIMEOUT_MS = 3500
-        const val DEFAULT_TEST_PROXY_PORT = 10809
+        const val DEFAULT_TEST_PROXY_PORT = 0
         private const val MAX_PROFILES_TO_TRY = 9
         private const val MAX_CONCURRENT_PROBES = 4
         private const val CACHE_TTL_MS = 30 * 60 * 1000L

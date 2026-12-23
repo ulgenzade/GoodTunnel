@@ -110,6 +110,7 @@ import com.goodtunnel.app.dns.DohResolver
 import com.goodtunnel.app.profile.DpiRoutingMode
 import com.goodtunnel.app.profile.SavedNetworkEntry
 import com.goodtunnel.app.profile.SplitTunnelMode
+import com.goodtunnel.app.selector.SmartProfileSelector
 import com.goodtunnel.app.ui.AppCategory
 import com.goodtunnel.app.ui.InstalledAppInfo
 import com.goodtunnel.app.ui.MainUiState
@@ -154,6 +155,8 @@ fun SettingsScreen(
     onAutoStartOnBootChange: (Boolean) -> Unit = {},
     onAddBypassDomain: (String) -> Unit = {},
     onRemoveBypassDomain: (String) -> Unit = {},
+    onAddCustomTestDomain: (String) -> Unit = {},
+    onRemoveCustomTestDomain: (String) -> Unit = {},
     onDpiRoutingModeChange: (DpiRoutingMode) -> Unit = {},
     onApplyBankingGovPreset: () -> Unit = {},
     onApplyGamesShoppingPreset: () -> Unit = {},
@@ -171,6 +174,8 @@ fun SettingsScreen(
 
     var packageInput by rememberSaveable { mutableStateOf("") }
     var bypassDomainInput by rememberSaveable { mutableStateOf("") }
+    var testDomainInput by rememberSaveable { mutableStateOf("") }
+    var isDefaultTestTargetsExpanded by rememberSaveable { mutableStateOf(false) }
     var showImportDialog by rememberSaveable { mutableStateOf(false) }
     var importJsonInput by rememberSaveable { mutableStateOf("") }
     var showAppsPickerDialog by rememberSaveable { mutableStateOf(false) }
@@ -1325,6 +1330,144 @@ fun SettingsScreen(
                                                     )
                                                 }
                                             )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Profil Hız / Erişim Test Siteleri Kartı
+                        val defaultTestTargets = remember { SmartProfileSelector.defaultTargets() }
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Profil Test Siteleri",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "${defaultTestTargets.size} + ${uiState.customTestDomains.size}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+
+                                Text(
+                                    text = "En hızlı profil taramasında yoklanan 15 varsayılan siteyi görüntüleyin veya kendi test etmek istediğiniz alan adlarını ekleyin.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = testDomainInput,
+                                        onValueChange = { testDomainInput = it },
+                                        modifier = Modifier.weight(1f),
+                                        singleLine = true,
+                                        label = { Text("Özel test sitesi") },
+                                        placeholder = { Text("ör. wikipedia.org") }
+                                    )
+                                    Button(
+                                        onClick = {
+                                            onAddCustomTestDomain(testDomainInput)
+                                            if (SmartProfileSelector.normalizeDomain(testDomainInput) != null) {
+                                                testDomainInput = ""
+                                            }
+                                        },
+                                        enabled = testDomainInput.isNotBlank() &&
+                                            !uiState.isScanningAllProfiles &&
+                                            !uiState.isTestingProfile
+                                    ) {
+                                        Text("Ekle")
+                                    }
+                                }
+
+                                if (uiState.customTestDomains.isNotEmpty()) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        uiState.customTestDomains.forEach { domain ->
+                                            InputChip(
+                                                selected = true,
+                                                onClick = { onRemoveCustomTestDomain(domain) },
+                                                enabled = !uiState.isScanningAllProfiles && !uiState.isTestingProfile,
+                                                label = {
+                                                    Text(
+                                                        text = "$domain  ✕",
+                                                        style = MaterialTheme.typography.labelMedium
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Text(
+                                        text = "Henüz özel test sitesi eklenmedi.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { isDefaultTestTargetsExpanded = !isDefaultTestTargetsExpanded },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Varsayılan ${defaultTestTargets.size} Test Sitesini ${if (isDefaultTestTargetsExpanded) "Gizle" else "Göster"}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = if (isDefaultTestTargetsExpanded) "▲" else "▼",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                if (isDefaultTestTargetsExpanded) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        defaultTestTargets.forEachIndexed { index, target ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "${index + 1}. ${target.host}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = target.category.label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                         }
                                     }
                                 }

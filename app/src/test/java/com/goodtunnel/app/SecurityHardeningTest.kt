@@ -8,6 +8,7 @@ import com.goodtunnel.app.profile.EncryptedStorage
 import com.goodtunnel.app.profile.ProfileRepository
 import com.goodtunnel.app.update.AppUpdateManager
 import com.goodtunnel.app.update.ReleaseAsset
+import com.goodtunnel.app.vpn.GoodTunnelVpnService
 import com.goodtunnel.app.vpn.PacketFilter
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -459,6 +460,70 @@ class SecurityHardeningTest {
             supportedAbis = listOf("riscv64")
         )
         assertEquals(universalAsset, fallback)
+    }
+
+    @Test
+    fun allocateRandomLoopbackPort_returnsUnprivilegedEphemeralPortAndRespectsExclusion() {
+        assertNull(GoodTunnelVpnService.currentActiveSocksPortOrNull())
+
+        val firstPort = GoodTunnelVpnService.allocateRandomLoopbackPort(excludePort = 1080)
+        assertTrue("Dinamik port 20000..65535 aralığında olmalı", firstPort in 20_000..65_535)
+        assertFalse(firstPort == 1080)
+
+        val secondPort = GoodTunnelVpnService.allocateRandomLoopbackPort(excludePort = firstPort)
+        assertTrue(secondPort in 20_000..65_535)
+        assertFalse(secondPort == firstPort)
+    }
+
+    @Test
+    fun appUpdateManager_verifyArchiveIdentity_acceptsMatchingCertAndRejectsTamperedOrForeignApk() {
+        val validCert = setOf(AppUpdateManager.sha256Hex("valid-release-signing-cert".toByteArray()))
+        val foreignCert = setOf(AppUpdateManager.sha256Hex("attacker-signing-cert".toByteArray()))
+
+        assertTrue(
+            AppUpdateManager.verifyArchiveIdentity(
+                expectedPackageName = "com.goodtunnel.app",
+                archivePackageName = "com.goodtunnel.app",
+                installedCertSha256 = validCert,
+                archiveCertSha256 = validCert
+            ).isSuccess
+        )
+
+        val foreignPkgResult = AppUpdateManager.verifyArchiveIdentity(
+            expectedPackageName = "com.goodtunnel.app",
+            archivePackageName = "com.evil.clone",
+            installedCertSha256 = validCert,
+            archiveCertSha256 = validCert
+        )
+        assertTrue(foreignPkgResult.isFailure)
+        assertTrue(foreignPkgResult.exceptionOrNull() is SecurityException)
+
+        val mismatchedCertResult = AppUpdateManager.verifyArchiveIdentity(
+            expectedPackageName = "com.goodtunnel.app",
+            archivePackageName = "com.goodtunnel.app",
+            installedCertSha256 = validCert,
+            archiveCertSha256 = foreignCert
+        )
+        assertTrue(mismatchedCertResult.isFailure)
+        assertTrue(mismatchedCertResult.exceptionOrNull() is SecurityException)
+
+        val emptyCertResult = AppUpdateManager.verifyArchiveIdentity(
+            expectedPackageName = "com.goodtunnel.app",
+            archivePackageName = "com.goodtunnel.app",
+            installedCertSha256 = validCert,
+            archiveCertSha256 = emptySet()
+        )
+        assertTrue(emptyCertResult.isFailure)
+        assertTrue(emptyCertResult.exceptionOrNull() is SecurityException)
+
+        val invalidArchiveResult = AppUpdateManager.verifyArchiveIdentity(
+            expectedPackageName = "com.goodtunnel.app",
+            archivePackageName = null,
+            installedCertSha256 = validCert,
+            archiveCertSha256 = validCert
+        )
+        assertTrue(invalidArchiveResult.isFailure)
+        assertTrue(invalidArchiveResult.exceptionOrNull() is SecurityException)
     }
 
     private fun buildDnsQueryPacket(domain: String): ByteArray {

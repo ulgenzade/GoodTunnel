@@ -2,10 +2,12 @@ package com.goodtunnel.app
 
 import com.goodtunnel.app.profile.DnsConfig
 import com.goodtunnel.app.profile.DpiProfile
+import com.goodtunnel.app.profile.DpiRoutingMode
 import com.goodtunnel.app.profile.ProfilePreferencesSnapshot
 import com.goodtunnel.app.profile.ProfileRepository
 import com.goodtunnel.app.profile.UdpConfig
 import com.goodtunnel.app.profile.VerificationEntry
+import com.goodtunnel.app.vpn.GoodTunnelVpnService
 import java.io.File
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -33,8 +35,10 @@ class ProfileSerializationTest {
 
         val profiles = json.decodeFromString<List<DpiProfile>>(assetFile.readText())
         assertTrue("Varsayılan profil listesi boş olmamalı", profiles.isNotEmpty())
+        assertFalse(profiles.any { it.id == "tr-omni-bypass" })
         assertTrue(profiles.any { it.id == "tr-genel-1" })
         assertTrue(profiles.any { it.id == "tr-superonline" })
+        assertEquals("tr-genel-1", ProfilePreferencesSnapshot().selectedProfileId)
 
         val quicProfile = profiles.firstOrNull { it.id == "tr-alt-4" }
         assertTrue(quicProfile != null && quicProfile.udp.dropQuic)
@@ -137,5 +141,93 @@ class ProfileSerializationTest {
         val encoded = json.encodeToString(updated)
         val roundTripped = json.decodeFromString<ProfilePreferencesSnapshot>(encoded)
         assertEquals("2.0.0", roundTripped.lastSeenChangelogVersion)
+    }
+
+    @Test
+    fun buildEngineProxyArgs_appendsCleanTorstFallbackWithoutAggressiveFlags() {
+        val superonlineArgs = listOf("--disorder", "3+s", "--tlsrec", "3+s", "-L", "s")
+        val built = GoodTunnelVpnService.buildEngineProxyArgs(
+            rawProfileArgs = superonlineArgs,
+            socksHost = "127.0.0.1",
+            socksPort = 1080,
+            routingMode = DpiRoutingMode.ALL_EXCEPT_BYPASS,
+            hostsFilePath = null
+        ).toList()
+
+        assertEquals(
+            listOf(
+                "-i", "127.0.0.1",
+                "-p", "1080",
+                "--disorder", "3+s", "--tlsrec", "3+s",
+                "-A", "torst",
+                "--split", "1", "--tlsrec", "1+s", "--mod-http", "h,d"
+            ),
+            built
+        )
+        assertFalse(built.contains("-/"))
+        assertFalse(built.contains("-W"))
+        assertFalse(built.contains("ssl_err"))
+        assertFalse(built.contains("--oob"))
+        assertFalse(built.contains("--fake"))
+        assertFalse(built.contains("-L"))
+        assertFalse(built.contains("-u"))
+        assertFalse(built.contains("--cache-ttl"))
+    }
+
+    @Test
+    fun buildEngineProxyArgs_selectsLightDisorderFallbackAndPreservesExplicitAutoProfiles() {
+        val alt5Args = listOf("--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d")
+        val builtBypass = GoodTunnelVpnService.buildEngineProxyArgs(
+            rawProfileArgs = alt5Args,
+            routingMode = DpiRoutingMode.ALL_EXCEPT_BYPASS,
+            hostsFilePath = "/data/bypass.txt"
+        ).toList()
+
+        assertEquals(
+            listOf(
+                "-i", "127.0.0.1",
+                "-p", "10808",
+                "-H", "/data/bypass.txt", "-A", "n",
+                "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d",
+                "-A", "torst",
+                "--disorder", "1+s", "--tlsrec", "1+s"
+            ),
+            builtBypass
+        )
+
+        val autoTorstArgs = listOf(
+            "--split", "1", "--disorder", "3+s", "--mod-http", "h,d",
+            "--auto", "torst", "--tlsrec", "1+s"
+        )
+        val builtAuto = GoodTunnelVpnService.buildEngineProxyArgs(
+            rawProfileArgs = autoTorstArgs,
+            routingMode = DpiRoutingMode.ALL_EXCEPT_BYPASS,
+            hostsFilePath = null
+        ).toList()
+
+        assertEquals(
+            listOf(
+                "-i", "127.0.0.1",
+                "-p", "10808",
+                "--split", "1", "--disorder", "3+s", "--mod-http", "h,d",
+                "-A", "torst",
+                "--tlsrec", "1+s"
+            ),
+            builtAuto
+        )
+
+        val superonlineArgs = listOf("--disorder", "3+s", "--tlsrec", "3+s")
+        val builtTargetOnly = GoodTunnelVpnService.buildEngineProxyArgs(
+            rawProfileArgs = superonlineArgs,
+            routingMode = DpiRoutingMode.ONLY_TARGET_DOMAINS,
+            hostsFilePath = "/data/targets.txt"
+        ).toList()
+
+        assertEquals(2, builtTargetOnly.count { it == "/data/targets.txt" })
+        assertTrue(
+            builtTargetOnly.windowed(3).any {
+                it == listOf("torst", "-H", "/data/targets.txt")
+            }
+        )
     }
 }

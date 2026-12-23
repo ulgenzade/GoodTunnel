@@ -35,10 +35,12 @@
 #define GT_ERR_THREAD_START -3
 #define GT_ERR_JNI -4
 #define GT_ERR_NO_MEM -5
+#define GT_MIN_LISTEN_BACKLOG 128
 
 extern int ciadpi_main(int argc, char **argv);
 extern int server_fd;
 extern int __real_socket(int domain, int type, int protocol);
+extern int __real_listen(int sockfd, int backlog);
 extern volatile int goodtunnel_drop_quic;
 extern volatile int goodtunnel_doh_port;
 
@@ -80,11 +82,12 @@ static JNIEnv *get_jni_env(void) {
 }
 
 /* --------------------------------------------------------------------------
- * SocketProtector Callback & --wrap=socket Hook
+ * SocketProtector Callback & Linker Wrappers (--wrap=socket, listen, daemon)
  * -------------------------------------------------------------------------- */
 static pthread_mutex_t g_protector_mutex = PTHREAD_MUTEX_INITIALIZER;
 static jobject g_protector_obj = NULL;
 static jmethodID g_protect_method = NULL;
+static atomic_bool g_require_socket_protect = false;
 static _Thread_local bool g_is_proxy_thread = false;
 
 static void clear_protector_locked(JNIEnv *env) {
@@ -127,7 +130,10 @@ static bool invoke_socket_protector(int fd) {
 
 int __wrap_socket(int domain, int type, int protocol) {
     int fd = __real_socket(domain, type, protocol);
-    if (fd >= 0 && g_is_proxy_thread && (domain == AF_INET || domain == AF_INET6)) {
+    if (fd >= 0 &&
+        g_is_proxy_thread &&
+        (domain == AF_INET || domain == AF_INET6) &&
+        atomic_load_explicit(&g_require_socket_protect, memory_order_acquire)) {
         if (!invoke_socket_protector(fd)) {
             LOGW("Socket protect callback failed for fd=%d; closing socket", fd);
             close(fd);
@@ -136,6 +142,18 @@ int __wrap_socket(int domain, int type, int protocol) {
         }
     }
     return fd;
+}
+
+int __wrap_listen(int sockfd, int backlog) {
+    int effective_backlog = (backlog < GT_MIN_LISTEN_BACKLOG) ? GT_MIN_LISTEN_BACKLOG : backlog;
+    return __real_listen(sockfd, effective_backlog);
+}
+
+int __wrap_daemon(int nochdir, int noclose) {
+    (void)nochdir;
+    (void)noclose;
+    errno = EPERM;
+    return -1;
 }
 
 /* --------------------------------------------------------------------------
@@ -150,7 +168,6 @@ static pthread_mutex_t g_proxy_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t g_proxy_thread;
 static bool g_proxy_thread_joinable = false;
 static atomic_bool g_proxy_running = false;
-static atomic_bool g_proxy_stop_requested = false;
 
 static void free_proxy_args(ProxyThreadArgs *ctx) {
     if (ctx == NULL) {
@@ -171,8 +188,8 @@ static void reset_byedpi_defaults(void) {
     params.ipv6 = 0;
     params.resolve = 1;
     params.udp = 1;
-    params.max_open = 512;
-    params.bfsize = 16384;
+    params.max_open = 1024;
+    params.bfsize = 32768;
     params.baddr.in.sin_family = AF_INET;
     params.laddr.in.sin_family = AF_INET;
     params.debug = 0;
@@ -180,6 +197,9 @@ static void reset_byedpi_defaults(void) {
     optind = 1;
     opterr = 0;
     optopt = 0;
+#if defined(__BIONIC__) || defined(__FreeBSD__) || defined(__APPLE__)
+    optreset = 1;
+#endif
     __atomic_store_n(&server_fd, -1, __ATOMIC_RELEASE);
 }
 
@@ -200,6 +220,7 @@ static void *proxy_thread_main(void *arg) {
     clear_protector_locked(env);
     pthread_mutex_unlock(&g_protector_mutex);
 
+    atomic_store_explicit(&g_require_socket_protect, false, memory_order_release);
     atomic_store_explicit(&g_proxy_running, false, memory_order_release);
     g_is_proxy_thread = false;
     return NULL;
@@ -253,10 +274,14 @@ Java_com_goodtunnel_app_nativebridge_NativeEngineBridge_nativeStartProxy(
     JNIEnv *env,
     jobject thiz,
     jobjectArray args,
-    jobject protector
+    jobject protector,
+    jboolean requireSocketProtect
 ) {
     (void)thiz;
-    if (args == NULL || protector == NULL) {
+    if (args == NULL) {
+        return GT_ERR_INVALID_ARGS;
+    }
+    if (requireSocketProtect == JNI_TRUE && protector == NULL) {
         return GT_ERR_INVALID_ARGS;
     }
 
@@ -321,28 +346,32 @@ Java_com_goodtunnel_app_nativebridge_NativeEngineBridge_nativeStartProxy(
         }
     }
 
-    jclass protector_cls = (*env)->GetObjectClass(env, protector);
-    if (protector_cls == NULL) {
-        free_proxy_args(ctx);
-        pthread_mutex_unlock(&g_proxy_mutex);
-        return GT_ERR_JNI;
-    }
-    jmethodID protect_mid = (*env)->GetMethodID(env, protector_cls, "protect", "(I)Z");
-    (*env)->DeleteLocalRef(env, protector_cls);
-    if (protect_mid == NULL) {
-        if ((*env)->ExceptionCheck(env)) {
-            (*env)->ExceptionClear(env);
+    jobject global_protector = NULL;
+    jmethodID protect_mid = NULL;
+    if (requireSocketProtect == JNI_TRUE && protector != NULL) {
+        jclass protector_cls = (*env)->GetObjectClass(env, protector);
+        if (protector_cls == NULL) {
+            free_proxy_args(ctx);
+            pthread_mutex_unlock(&g_proxy_mutex);
+            return GT_ERR_JNI;
         }
-        free_proxy_args(ctx);
-        pthread_mutex_unlock(&g_proxy_mutex);
-        return GT_ERR_JNI;
-    }
+        protect_mid = (*env)->GetMethodID(env, protector_cls, "protect", "(I)Z");
+        (*env)->DeleteLocalRef(env, protector_cls);
+        if (protect_mid == NULL) {
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+            }
+            free_proxy_args(ctx);
+            pthread_mutex_unlock(&g_proxy_mutex);
+            return GT_ERR_JNI;
+        }
 
-    jobject global_protector = (*env)->NewGlobalRef(env, protector);
-    if (global_protector == NULL) {
-        free_proxy_args(ctx);
-        pthread_mutex_unlock(&g_proxy_mutex);
-        return GT_ERR_JNI;
+        global_protector = (*env)->NewGlobalRef(env, protector);
+        if (global_protector == NULL) {
+            free_proxy_args(ctx);
+            pthread_mutex_unlock(&g_proxy_mutex);
+            return GT_ERR_JNI;
+        }
     }
 
     pthread_mutex_lock(&g_protector_mutex);
@@ -351,11 +380,16 @@ Java_com_goodtunnel_app_nativebridge_NativeEngineBridge_nativeStartProxy(
     g_protect_method = protect_mid;
     pthread_mutex_unlock(&g_protector_mutex);
 
-    atomic_store_explicit(&g_proxy_stop_requested, false, memory_order_release);
+    atomic_store_explicit(
+        &g_require_socket_protect,
+        requireSocketProtect == JNI_TRUE,
+        memory_order_release
+    );
     atomic_store_explicit(&g_proxy_running, true, memory_order_release);
 
     if (pthread_create(&g_proxy_thread, NULL, proxy_thread_main, ctx) != 0) {
         atomic_store_explicit(&g_proxy_running, false, memory_order_release);
+        atomic_store_explicit(&g_require_socket_protect, false, memory_order_release);
         pthread_mutex_lock(&g_protector_mutex);
         clear_protector_locked(env);
         pthread_mutex_unlock(&g_protector_mutex);
@@ -381,7 +415,6 @@ Java_com_goodtunnel_app_nativebridge_NativeEngineBridge_nativeStopProxy(
         return;
     }
 
-    atomic_store_explicit(&g_proxy_stop_requested, true, memory_order_release);
     for (int attempt = 0; attempt < 50; attempt++) {
         int sfd = __atomic_load_n(&server_fd, __ATOMIC_ACQUIRE);
         if (sfd >= 0) {
@@ -402,6 +435,7 @@ Java_com_goodtunnel_app_nativebridge_NativeEngineBridge_nativeStopProxy(
 
     pthread_mutex_lock(&g_proxy_mutex);
     if (!atomic_load_explicit(&g_proxy_running, memory_order_acquire)) {
+        atomic_store_explicit(&g_require_socket_protect, false, memory_order_release);
         pthread_mutex_lock(&g_protector_mutex);
         clear_protector_locked(env);
         pthread_mutex_unlock(&g_protector_mutex);
@@ -471,7 +505,7 @@ Java_com_goodtunnel_app_nativebridge_NativeEngineBridge_nativeStartTunnel(
     }
 
     const char *safe_udp = (strcmp(udp_utf, "tcp") == 0) ? "tcp" : "udp";
-    char yaml_buf[512];
+    char yaml_buf[768];
     int yaml_len = snprintf(
         yaml_buf,
         sizeof(yaml_buf),
@@ -479,10 +513,16 @@ Java_com_goodtunnel_app_nativebridge_NativeEngineBridge_nativeStartTunnel(
         "  mtu: %d\n"
         "socks5:\n"
         "  port: %d\n"
-        "  address: %s\n"
+        "  address: '%s'\n"
         "  udp: '%s'\n"
         "misc:\n"
         "  task-stack-size: 81920\n"
+        "  tcp-buffer-size: 65536\n"
+        "  udp-recv-buffer-size: 524288\n"
+        "  connect-timeout: 10000\n"
+        "  tcp-read-write-timeout: 300000\n"
+        "  udp-read-write-timeout: 60000\n"
+        "  limit-nofile: 65535\n"
         "  log-level: warn\n",
         (int)mtu,
         (int)socksPort,

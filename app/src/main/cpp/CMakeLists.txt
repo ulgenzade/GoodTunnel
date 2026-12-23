@@ -107,6 +107,12 @@ file(GLOB_RECURSE HEV_TUNNEL_SOURCES
     "${HEV_DIR}/src/*.c"
 )
 list(FILTER HEV_TUNNEL_SOURCES EXCLUDE REGEX "hev-jni\\.c$")
+list(FILTER HEV_TUNNEL_SOURCES EXCLUDE REGEX "hev-socks5-session-udp\\.c$")
+list(FILTER HEV_TUNNEL_SOURCES EXCLUDE REGEX "hev-socks5-tunnel\\.c$")
+list(APPEND HEV_TUNNEL_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/hev_overrides/hev-socks5-session-udp.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/hev_overrides/hev-socks5-tunnel.c"
+)
 
 add_library(hev_socks5_tunnel_core STATIC ${HEV_TUNNEL_SOURCES})
 target_include_directories(hev_socks5_tunnel_core
@@ -199,6 +205,8 @@ target_link_libraries(goodtunnel_jni
 
 target_link_options(goodtunnel_jni PRIVATE
     -Wl,--wrap=socket
+    -Wl,--wrap=listen
+    -Wl,--wrap=daemon
     -Wl,-z,max-page-size=16384
     -Wl,-z,common-page-size=16384
 )

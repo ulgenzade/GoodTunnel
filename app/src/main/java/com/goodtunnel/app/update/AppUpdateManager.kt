@@ -3,10 +3,11 @@ package com.goodtunnel.app.update
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
-import android.provider.Settings
-import androidx.core.content.FileProvider
 import com.goodtunnel.app.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +22,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.security.MessageDigest
 import java.util.Locale
 
 data class ReleaseAsset(
@@ -199,6 +201,10 @@ class AppUpdateManager(private val context: Context) {
                         output.flush()
                     }
                 }
+                verifyDownloadedApkSignature(targetFile).getOrElse { error ->
+                    targetFile.delete()
+                    return@withContext Result.failure(error)
+                }
                 onProgress(1f)
                 Result.success(targetFile)
             } finally {
@@ -214,38 +220,12 @@ class AppUpdateManager(private val context: Context) {
     }
 
     fun launchApkInstaller(apkFile: File): InstallLaunchResult {
-        if (!apkFile.exists() || !apkFile.isFile) {
-            return InstallLaunchResult.FAILED
+        if (apkFile.exists()) {
+            runCatching { apkFile.delete() }
         }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            !context.packageManager.canRequestPackageInstalls()
-        ) {
-            return try {
-                val settingsIntent = Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${context.packageName}")
-                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(settingsIntent)
-                InstallLaunchResult.NEEDS_UNKNOWN_SOURCES_PERMISSION
-            } catch (_: Throwable) {
-                InstallLaunchResult.FAILED
-            }
-        }
-
-        return try {
-            val apkUri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                apkFile
-            )
-            val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(apkUri, APK_MIME_TYPE)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(installIntent)
+        return if (openManualReleasePage(GITHUB_RELEASES_WEB_URL)) {
             InstallLaunchResult.LAUNCHED
-        } catch (_: Throwable) {
+        } else {
             InstallLaunchResult.FAILED
         }
     }
@@ -371,6 +351,68 @@ class AppUpdateManager(private val context: Context) {
         return targetFile
     }
 
+    @Suppress("DEPRECATION")
+    internal fun verifyDownloadedApkSignature(apkFile: File): Result<Unit> {
+        val pm = context.packageManager
+        val installedInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageInfo(
+                context.packageName,
+                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        } else {
+            pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+        }
+
+        var archiveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageArchiveInfo(
+                apkFile.absolutePath,
+                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+        } else {
+            pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNATURES)
+        }
+
+        var archiveDigests = extractSigningDigests(archiveInfo)
+        if ((archiveInfo == null || archiveDigests.isEmpty()) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNATURES)
+            archiveDigests = extractSigningDigests(archiveInfo)
+        }
+
+        return verifyArchiveIdentity(
+            expectedPackageName = context.packageName,
+            archivePackageName = archiveInfo?.packageName,
+            installedCertSha256 = extractSigningDigests(installedInfo),
+            archiveCertSha256 = archiveDigests
+        )
+    }
+
+    private fun extractSigningDigests(packageInfo: PackageInfo?): Set<String> {
+        if (packageInfo == null) return emptySet()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = packageInfo.signingInfo
+            if (info != null) {
+                val signers: Array<Signature>? = if (info.hasMultipleSigners()) {
+                    info.apkContentsSigners
+                } else {
+                    info.signingCertificateHistory
+                }
+                if (!signers.isNullOrEmpty()) {
+                    return signers.map { sha256Hex(it.toByteArray()) }.toSet()
+                }
+            }
+        }
+        @Suppress("DEPRECATION")
+        return packageInfo.signatures
+            ?.takeIf { it.isNotEmpty() }
+            ?.map { sha256Hex(it.toByteArray()) }
+            ?.toSet()
+            .orEmpty()
+    }
+
     companion object {
         const val GITHUB_LATEST_RELEASE_API =
             "https://api.github.com/repos/ulgenzade/GoodTunnel/releases/latest"
@@ -447,6 +489,41 @@ class AppUpdateManager(private val context: Context) {
             return apkAssets.firstOrNull {
                 it.name.contains("universal", ignoreCase = true)
             } ?: apkAssets.firstOrNull()
+        }
+
+        internal fun sha256Hex(bytes: ByteArray): String {
+            return MessageDigest.getInstance("SHA-256")
+                .digest(bytes)
+                .joinToString("") { "%02x".format(it) }
+        }
+
+        internal fun verifyArchiveIdentity(
+            expectedPackageName: String,
+            archivePackageName: String?,
+            installedCertSha256: Set<String>,
+            archiveCertSha256: Set<String>
+        ): Result<Unit> {
+            if (archivePackageName.isNullOrBlank()) {
+                return Result.failure(
+                    SecurityException("İndirilen dosya geçerli bir Android paketi (APK) değil.")
+                )
+            }
+            if (archivePackageName != expectedPackageName) {
+                return Result.failure(
+                    SecurityException("APK paket kimliği ($archivePackageName) uygulama kimliğiyle eşleşmiyor.")
+                )
+            }
+            if (installedCertSha256.isEmpty() || archiveCertSha256.isEmpty()) {
+                return Result.failure(
+                    SecurityException("APK dijital imza sertifikası doğrulanamadı.")
+                )
+            }
+            if (archiveCertSha256 != installedCertSha256) {
+                return Result.failure(
+                    SecurityException("İndirilen APK imzası mevcut uygulama imzasıyla eşleşmiyor.")
+                )
+            }
+            return Result.success(Unit)
         }
 
         private fun stripVersionPrefix(version: String): String {
