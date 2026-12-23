@@ -1,0 +1,11 @@
+{
+  "bundle": {
+    "externalBin": [
+      "binaries/ciadpi",
+      "binaries/hev-socks5-tunnel"
+    ],
+    "resources": {
+      "../scripts/goodtunnel-tun-helper.sh": "scripts/goodtunnel-tun-helper.sh"
+    }
+  }
+}

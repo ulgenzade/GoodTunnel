@@ -1,0 +1,97 @@
+name: Linux Desktop Build
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Depoyu indir (submodules dahil)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Linux sistem paketlerini kur
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            rpm
+
+      - name: Node.js 20 kur
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Rust toolchain kur
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cargo önbelleği
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+
+      - name: Native C ikililerini derle (ciadpi & hev-socks5-tunnel)
+        run: |
+          make -C native/byedpi -j$(nproc)
+          make -C native/hev-socks5-tunnel -j$(nproc)
+          mkdir -p desktop/src-tauri/binaries
+          cp native/byedpi/ciadpi desktop/src-tauri/binaries/ciadpi-x86_64-unknown-linux-gnu
+          cp native/hev-socks5-tunnel/bin/hev-socks5-tunnel desktop/src-tauri/binaries/hev-socks5-tunnel-x86_64-unknown-linux-gnu
+          chmod +x desktop/src-tauri/binaries/ciadpi-x86_64-unknown-linux-gnu
+          chmod +x desktop/src-tauri/binaries/hev-socks5-tunnel-x86_64-unknown-linux-gnu
+          sed -i 's/\r$//' desktop/scripts/goodtunnel-tun-helper.sh desktop/scripts/build-linux.sh
+          chmod +x desktop/scripts/goodtunnel-tun-helper.sh desktop/scripts/build-linux.sh
+
+      - name: Rust birim testlerini çalıştır
+        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml
+
+      - name: Ön yüzü derle
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run build
+
+      - name: Tauri Linux paketlerini oluştur (.AppImage, .deb, .rpm)
+        working-directory: desktop
+        env:
+          NO_STRIP: "true"
+        run: npx tauri build --config src-tauri/tauri.linux.conf.json
+
+      - name: SHA-256 doğrulama dosyası üret ve çıktıları topla
+        run: |
+          mkdir -p dist-linux
+          find desktop/src-tauri/target/release/bundle -type f \( -name "*.AppImage" -o -name "*.deb" -o -name "*.rpm" \) -exec cp {} dist-linux/ \;
+          cd dist-linux
+          ls -lh
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Build çıktılarını yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: GoodTunnel-Linux-x86_64
+          path: dist-linux/*
+
+      - name: GitHub Release'e ekle (yalnızca v* taglerinde)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist-linux/*

@@ -45,3 +45,9 @@ scratch/
 tmp/
 .env
 .env.*
+
+# Linux Desktop App (Tauri / Vite)
+desktop/node_modules/
+desktop/dist/
+desktop/src-tauri/target/
+desktop/src-tauri/binaries/
