@@ -36,7 +36,7 @@
       "icons/icon.ico",
       "icons/icon.png"
     ],
-    "category": "Network",
+    "category": "Utility",
     "shortDescription": "Yerel DPI aşım ve şifreli DNS masaüstü uygulaması",
     "longDescription": "GoodTunnel, yerel olarak DPI aşımı ve şifreli DNS (DoH) sağlayan hafif, açık kaynaklı masaüstü uygulamasıdır.",
     "linux": {
