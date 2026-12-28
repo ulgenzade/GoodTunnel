@@ -158,9 +158,14 @@ class ProfileSerializationTest {
             listOf(
                 "-i", "127.0.0.1",
                 "-p", "1080",
+                "-T", "2.5:2048",
                 "--disorder", "3+s", "--tlsrec", "3+s",
-                "-A", "torst",
-                "--split", "1", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d"
+                "-A", "torst,redirect",
+                "-u", "600",
+                "--split", "1", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d",
+                "-A", "torst,redirect",
+                "-u", "600",
+                "--fake", "-1", "--ttl", "5", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d"
             ),
             built
         )
@@ -168,9 +173,7 @@ class ProfileSerializationTest {
         assertFalse(built.contains("-W"))
         assertFalse(built.contains("ssl_err"))
         assertFalse(built.contains("--oob"))
-        assertFalse(built.contains("--fake"))
         assertFalse(built.contains("-L"))
-        assertFalse(built.contains("-u"))
         assertFalse(built.contains("--cache-ttl"))
     }
 
@@ -187,10 +190,15 @@ class ProfileSerializationTest {
             listOf(
                 "-i", "127.0.0.1",
                 "-p", "10808",
+                "-T", "2.5:2048",
                 "-H", "/data/bypass.txt", "-A", "n",
                 "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d",
-                "-A", "torst",
-                "--disorder", "1+s", "--tlsrec", "1+s"
+                "-A", "torst,redirect",
+                "-u", "600",
+                "--disorder", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d",
+                "-A", "torst,redirect",
+                "-u", "600",
+                "--fake", "-1", "--ttl", "5", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d"
             ),
             builtBypass
         )
@@ -209,6 +217,7 @@ class ProfileSerializationTest {
             listOf(
                 "-i", "127.0.0.1",
                 "-p", "10808",
+                "-T", "2.5:2048",
                 "--split", "1", "--disorder", "3+s", "--mod-http", "h,d",
                 "-A", "torst",
                 "--tlsrec", "1+s"
@@ -223,10 +232,10 @@ class ProfileSerializationTest {
             hostsFilePath = "/data/targets.txt"
         ).toList()
 
-        assertEquals(2, builtTargetOnly.count { it == "/data/targets.txt" })
+        assertEquals(3, builtTargetOnly.count { it == "/data/targets.txt" })
         assertTrue(
             builtTargetOnly.windowed(3).any {
-                it == listOf("torst", "-H", "/data/targets.txt")
+                it == listOf("torst,redirect", "-H", "/data/targets.txt")
             }
         )
     }

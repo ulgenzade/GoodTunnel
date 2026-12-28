@@ -3,13 +3,20 @@
  Name        : hev-socks5-session-udp.c
  Author      : hev <r@hev.cc>
  Copyright   : Copyright (c) 2017 - 2023 hev
- Description : Socks5 Session UDP
+ Description : Socks5 Session UDP (GoodTunnel Zero-Hop Direct UDP Engine)
  ============================================================================
  */
 
+#include <arpa/inet.h>
 #include <errno.h>
+#include <netinet/in.h>
+#include <stdint.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
+#include <lwip/ip_addr.h>
+#include <lwip/pbuf.h>
 #include <lwip/udp.h>
 
 #include <hev-task.h>
@@ -30,7 +37,11 @@
 
 #include "hev-socks5-session-udp.h"
 
+#define GT_DIRECT_UDP_BUF_SIZE 4096
+#define GT_DIRECT_UDP_RX_BATCH 32
+
 extern volatile int goodtunnel_doh_port;
+extern int goodtunnel_protect_fd (int fd);
 
 typedef struct _HevSocks5UDPFrame HevSocks5UDPFrame;
 
@@ -38,241 +49,10 @@ struct _HevSocks5UDPFrame
 {
     HevListNode node;
     struct pbuf *data;
-    HevSocks5Addr addr;
+    ip_addr_t dst_ip;
+    uint16_t dst_port;
+    int is_dns_doh;
 };
-
-static int
-udp_check_ctrl (HevSocks5 *self)
-{
-    if (self->type == HEV_SOCKS5_TYPE_UDP_IN_UDP) {
-        ssize_t res;
-        char buf;
-
-        res = hev_task_io_socket_recv (self->fd, &buf, sizeof (buf), 0,
-                                       hev_task_io_nowait, NULL);
-        if ((res == 0) || ((res < 0) && (errno != EAGAIN))) {
-            hev_socks5_set_timeout (self, 0);
-            return -1;
-        }
-    }
-
-    return 0;
-}
-
-static int
-task_io_yielder (HevTaskYieldType type, void *data)
-{
-    HevSocks5 *self = data;
-    HevListNode *node;
-    int res;
-
-    if (udp_check_ctrl (self) < 0)
-        return -1;
-
-    res = hev_socks5_task_io_yielder (type, data);
-    node = hev_socks5_session_get_node (HEV_SOCKS5_SESSION (self));
-    hev_socks5_tunnel_update_session (node);
-
-    return res;
-}
-
-static int
-hev_socks5_session_udp_fwd_f (HevSocks5SessionUDP *self)
-{
-    HevSocks5UDPMsg msgv[UDP_SEND_BATCH];
-    HevSocks5UDPFrame *frame;
-    HevListNode *node;
-    struct pbuf *buf;
-    int i, res;
-
-    if (self->frames <= 0)
-        return 0;
-
-    /* Drain the whole queue, frames keep arriving while we are away. */
-    while (self->frames > 0) {
-        res = (self->frames > UDP_SEND_BATCH) ? UDP_SEND_BATCH : self->frames;
-        node = hev_list_first (&self->frame_list);
-        for (i = 0; i < res; i++) {
-            frame = container_of (node, HevSocks5UDPFrame, node);
-            node = hev_list_node_next (node);
-            buf = frame->data;
-
-            msgv[i].buf = buf->payload;
-            msgv[i].len = buf->len;
-            msgv[i].addr = &frame->addr;
-        }
-
-        res = hev_socks5_udp_sendmmsg (HEV_SOCKS5_UDP (self), msgv, res);
-        if (res <= 0) {
-            LOG_D ("%p socks5 session udp fwd f send", self);
-            return -1;
-        }
-
-        for (i = 0; i < res; i++) {
-            node = hev_list_first (&self->frame_list);
-            frame = container_of (node, HevSocks5UDPFrame, node);
-            buf = frame->data;
-
-            hev_list_del (&self->frame_list, node);
-            hev_free (frame);
-            pbuf_free (buf);
-            self->frames--;
-        }
-    }
-
-    return 1;
-}
-
-static unsigned int
-hev_socks5_session_udp_gso_count (HevSocks5UDPMsg *msgv, unsigned int num)
-{
-    size_t size = msgv[0].len;
-    size_t total = size;
-    int alen;
-    int i;
-
-    alen = hev_socks5_addr_len (msgv[0].addr);
-    if (alen <= 0)
-        return 1;
-
-    /*
-     * Datagrams from the same source with the same size can be sent as one
-     * UDP GSO packet, only the last one is allowed to be shorter.
-     */
-    for (i = 1; i < num && i < 64; i++) {
-        if (!msgv[i].addr || (msgv[i].len == 0) || (msgv[i].len > size))
-            break;
-        if ((total + msgv[i].len) > 65000)
-            break;
-        if (memcmp (msgv[i].addr, msgv[0].addr, alen) != 0)
-            break;
-        total += msgv[i].len;
-        if (msgv[i].len < size) {
-            i++;
-            break;
-        }
-    }
-
-    return i;
-}
-
-static struct pbuf *
-hev_socks5_session_udp_gso_buf (HevSocks5UDPMsg *msgv, unsigned int num)
-{
-    struct pbuf *b;
-    int i;
-
-    b = pbuf_alloc (PBUF_TRANSPORT, 0, PBUF_RAM);
-    if (!b)
-        return NULL;
-
-    b->gso_size = msgv[0].len;
-    for (i = 0; i < num; i++) {
-        struct pbuf *p;
-
-        p = pbuf_alloc_reference (msgv[i].buf, msgv[i].len, PBUF_REF);
-        if (!p) {
-            pbuf_free (b);
-            return NULL;
-        }
-        pbuf_cat (b, p);
-    }
-
-    return b;
-}
-
-static int
-hev_socks5_session_udp_fwd_b (HevSocks5SessionUDP *self, char *buf,
-                              unsigned int size, unsigned int num)
-{
-    HevSocks5UDPMsg msgv[num];
-    int i, n, res, gso;
-
-    for (i = 0; i < num; i++) {
-        msgv[i].buf = buf + size * i;
-        msgv[i].len = size;
-    }
-
-    res = hev_socks5_udp_recvmmsg (HEV_SOCKS5_UDP (self), msgv, num, 1);
-    if (res <= 0) {
-        if (res == -1 && errno == EAGAIN)
-            return 0;
-        LOG_D ("%p socks5 session udp fwd b recv", self);
-        return -1;
-    }
-
-    gso = hev_tunnel_get_offload () & HEV_TUNNEL_OFFLOAD_UDP;
-
-    for (i = 0; i < res; i += n) {
-        ip_addr_t saddr;
-        struct pbuf *b;
-        uint16_t port;
-        err_t err;
-        int ret;
-        int doh_redirected = 0;
-
-        n = 1;
-        if (!msgv[i].addr || msgv[i].len == 0)
-            continue;
-
-        if (self->addr && self->port) {
-            ip_2_ip4 (&saddr)->addr = self->addr;
-            saddr.type = IPADDR_TYPE_V4;
-            port = self->port;
-        } else {
-            int doh_port;
-
-            ret = hev_socks5_addr_into_lwip (msgv[i].addr, &saddr, &port);
-            if (ret < 0) {
-                LOG_D ("%p socks5 session udp fwd b addr", self);
-                return -1;
-            }
-            doh_port = __atomic_load_n (&goodtunnel_doh_port, __ATOMIC_ACQUIRE);
-            if (doh_port > 0 && port == (uint16_t)doh_port &&
-                saddr.type == IPADDR_TYPE_V4 &&
-                ip_2_ip4 (&saddr)->addr == htonl (0x7f000001U)) {
-                doh_redirected = 1;
-            }
-        }
-
-        if (gso)
-            n = hev_socks5_session_udp_gso_count (&msgv[i], res - i);
-
-        if (n > 1)
-            b = hev_socks5_session_udp_gso_buf (&msgv[i], n);
-        else
-            b = pbuf_alloc_reference (msgv[i].buf, msgv[i].len, PBUF_REF);
-        if (!b) {
-            LOG_D ("%p socks5 session udp fwd b buf", self);
-            return -1;
-        }
-
-        hev_task_mutex_lock (self->mutex);
-        if (doh_redirected && self->pcb && self->pcb->local_port == 53) {
-            saddr = self->pcb->local_ip;
-            port = self->pcb->local_port;
-        }
-        err = udp_sendfrom (self->pcb, b, &saddr, port);
-        hev_task_mutex_unlock (self->mutex);
-
-        pbuf_free (b);
-        if ((err != ERR_OK) && (n > 1)) {
-            /*
-             * UDP GSO was rejected, or the packet doesn't fit now (e.g.
-             * ENOBUFS), send these datagrams one by one.
-             */
-            gso = 0;
-            n = 0;
-            continue;
-        }
-        if (err != ERR_OK) {
-            LOG_D ("%p socks5 session udp fwd b send", self);
-            return -1;
-        }
-    }
-
-    return 1;
-}
 
 static void
 udp_recv_handler (void *arg, struct udp_pcb *pcb, struct pbuf *p,
@@ -280,8 +60,10 @@ udp_recv_handler (void *arg, struct udp_pcb *pcb, struct pbuf *p,
 {
     HevSocks5SessionUDP *self = arg;
     HevSocks5UDPFrame *frame;
-    HevSocks5Addr saddr;
-    int alen, res;
+    int doh_port;
+
+    (void)addr;
+    (void)port;
 
     if (!p) {
         hev_socks5_session_terminate (HEV_SOCKS5_SESSION (self));
@@ -302,42 +84,316 @@ udp_recv_handler (void *arg, struct udp_pcb *pcb, struct pbuf *p,
         p = q;
     }
 
-    int doh_port = __atomic_load_n (&goodtunnel_doh_port, __ATOMIC_ACQUIRE);
-
-    if (pcb->local_port == 53 && doh_port > 0 && doh_port <= 65535) {
-        saddr.atype = HEV_SOCKS5_ADDR_TYPE_IPV4;
-        saddr.ipv4.addr[0] = 127;
-        saddr.ipv4.addr[1] = 0;
-        saddr.ipv4.addr[2] = 0;
-        saddr.ipv4.addr[3] = 1;
-        saddr.ipv4.port = htons ((uint16_t)doh_port);
-    } else {
-        res = hev_socks5_addr_from_lwip (&saddr, &pcb->local_ip, pcb->local_port);
-        if (res < 0) {
-            pbuf_free (p);
-            return;
-        }
-    }
-
-    alen = hev_socks5_addr_len (&saddr);
-    frame = hev_malloc (offsetof (HevSocks5UDPFrame, addr) + alen);
+    frame = hev_malloc (sizeof (HevSocks5UDPFrame));
     if (!frame) {
         pbuf_free (p);
         return;
     }
 
-    frame->data = p;
-    memset (&frame->node, 0, sizeof (frame->node));
-    memcpy (&frame->addr, &saddr, alen);
+    doh_port = __atomic_load_n (&goodtunnel_doh_port, __ATOMIC_ACQUIRE);
 
-    if (saddr.atype == HEV_SOCKS5_ADDR_TYPE_NAME) {
-        self->addr = ip_2_ip4 (&pcb->local_ip)->addr;
-        self->port = pcb->local_port;
-    }
+    memset (&frame->node, 0, sizeof (frame->node));
+    frame->data = p;
+    frame->dst_ip = pcb->local_ip;
+    frame->dst_port = pcb->local_port;
+    frame->is_dns_doh =
+        (pcb->local_port == 53 && doh_port > 0 && doh_port <= 65535) ? 1 : 0;
 
     self->frames++;
     hev_list_add_tail (&self->frame_list, &frame->node);
     hev_task_wakeup (self->data.task);
+}
+
+static void
+gt_pop_frame (HevSocks5SessionUDP *self, HevSocks5UDPFrame *frame)
+{
+    struct pbuf *buf = frame->data;
+
+    hev_list_del (&self->frame_list, &frame->node);
+    hev_free (frame);
+    pbuf_free (buf);
+    self->frames--;
+}
+
+static int
+direct_udp_fwd_f (HevSocks5SessionUDP *self, int fd, int is_v6)
+{
+    int sent_any = 0;
+
+    while (self->frames > 0) {
+        HevListNode *node = hev_list_first (&self->frame_list);
+        HevSocks5UDPFrame *frame =
+            container_of (node, HevSocks5UDPFrame, node);
+        struct pbuf *buf = frame->data;
+        struct sockaddr_storage dst;
+        socklen_t dst_len = 0;
+        int cur_doh = __atomic_load_n (&goodtunnel_doh_port, __ATOMIC_ACQUIRE);
+        int send_to_doh =
+            (frame->is_dns_doh && cur_doh > 0 && cur_doh <= 65535);
+        ssize_t s;
+
+        memset (&dst, 0, sizeof (dst));
+
+        if (send_to_doh) {
+            if (is_v6) {
+                struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)&dst;
+                sin6->sin6_family = AF_INET6;
+                sin6->sin6_port = htons ((uint16_t)cur_doh);
+                sin6->sin6_addr.s6_addr[10] = 0xff;
+                sin6->sin6_addr.s6_addr[11] = 0xff;
+                sin6->sin6_addr.s6_addr[12] = 127;
+                sin6->sin6_addr.s6_addr[13] = 0;
+                sin6->sin6_addr.s6_addr[14] = 0;
+                sin6->sin6_addr.s6_addr[15] = 1;
+                dst_len = sizeof (*sin6);
+            } else {
+                struct sockaddr_in *sin4 = (struct sockaddr_in *)&dst;
+                sin4->sin_family = AF_INET;
+                sin4->sin_port = htons ((uint16_t)cur_doh);
+                sin4->sin_addr.s_addr = htonl (0x7f000001U);
+                dst_len = sizeof (*sin4);
+            }
+        } else if (IP_IS_V4 (&frame->dst_ip)) {
+            uint32_t v4 = ip_2_ip4 (&frame->dst_ip)->addr;
+            if (is_v6) {
+                struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)&dst;
+                sin6->sin6_family = AF_INET6;
+                sin6->sin6_port = htons (frame->dst_port);
+                sin6->sin6_addr.s6_addr[10] = 0xff;
+                sin6->sin6_addr.s6_addr[11] = 0xff;
+                memcpy (&sin6->sin6_addr.s6_addr[12], &v4, 4);
+                dst_len = sizeof (*sin6);
+            } else {
+                struct sockaddr_in *sin4 = (struct sockaddr_in *)&dst;
+                sin4->sin_family = AF_INET;
+                sin4->sin_port = htons (frame->dst_port);
+                sin4->sin_addr.s_addr = v4;
+                dst_len = sizeof (*sin4);
+            }
+        } else if (IP_IS_V6 (&frame->dst_ip)) {
+            if (!is_v6) {
+                gt_pop_frame (self, frame);
+                continue;
+            } else {
+                struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)&dst;
+                sin6->sin6_family = AF_INET6;
+                sin6->sin6_port = htons (frame->dst_port);
+                memcpy (sin6->sin6_addr.s6_addr,
+                        ip_2_ip6 (&frame->dst_ip)->addr, 16);
+                dst_len = sizeof (*sin6);
+            }
+        } else {
+            gt_pop_frame (self, frame);
+            continue;
+        }
+
+        s = sendto (fd, buf->payload, buf->len, MSG_DONTWAIT,
+                    (struct sockaddr *)&dst, dst_len);
+        if (s < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK)
+                break;
+            if (errno == EINTR)
+                continue;
+            /* Transient per-packet errors: drop only this datagram. */
+            if (errno == EMSGSIZE || errno == ENETUNREACH ||
+                errno == EHOSTUNREACH || errno == ECONNREFUSED ||
+                errno == EACCES || errno == EINVAL) {
+                gt_pop_frame (self, frame);
+                continue;
+            }
+            gt_pop_frame (self, frame);
+            continue;
+        }
+
+        gt_pop_frame (self, frame);
+        sent_any = 1;
+    }
+
+    return sent_any;
+}
+
+static int
+direct_udp_fwd_b (HevSocks5SessionUDP *self, int fd, unsigned char *rxbuf,
+                  int *done)
+{
+    int recv_any = 0;
+    int i;
+
+    for (i = 0; i < GT_DIRECT_UDP_RX_BATCH; i++) {
+        struct sockaddr_storage src;
+        socklen_t srclen = sizeof (src);
+        ip_addr_t saddr;
+        uint16_t port = 0;
+        int doh_redirected = 0;
+        int cur_doh;
+        struct pbuf *b;
+        ssize_t r;
+
+        r = recvfrom (fd, rxbuf, GT_DIRECT_UDP_BUF_SIZE, MSG_DONTWAIT,
+                      (struct sockaddr *)&src, &srclen);
+        if (r < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK)
+                break;
+            if (errno == EINTR || errno == ECONNREFUSED ||
+                errno == EHOSTUNREACH || errno == ENETUNREACH)
+                continue;
+            *done = 1;
+            break;
+        }
+        if (r == 0)
+            continue;
+
+        memset (&saddr, 0, sizeof (saddr));
+        if (src.ss_family == AF_INET) {
+            const struct sockaddr_in *sin4 = (const struct sockaddr_in *)&src;
+            IP_SET_TYPE_VAL (saddr, IPADDR_TYPE_V4);
+            ip_2_ip4 (&saddr)->addr = sin4->sin_addr.s_addr;
+            port = ntohs (sin4->sin_port);
+        } else if (src.ss_family == AF_INET6) {
+            const struct sockaddr_in6 *sin6 = (const struct sockaddr_in6 *)&src;
+            if (IN6_IS_ADDR_V4MAPPED (&sin6->sin6_addr)) {
+                IP_SET_TYPE_VAL (saddr, IPADDR_TYPE_V4);
+                memcpy (&ip_2_ip4 (&saddr)->addr,
+                        &sin6->sin6_addr.s6_addr[12], 4);
+            } else {
+                IP_SET_TYPE_VAL (saddr, IPADDR_TYPE_V6);
+                memcpy (ip_2_ip6 (&saddr)->addr, sin6->sin6_addr.s6_addr, 16);
+                ip6_addr_clear_zone (ip_2_ip6 (&saddr));
+            }
+            port = ntohs (sin6->sin6_port);
+        } else {
+            continue;
+        }
+
+        cur_doh = __atomic_load_n (&goodtunnel_doh_port, __ATOMIC_ACQUIRE);
+        if (cur_doh > 0 && port == (uint16_t)cur_doh &&
+            IP_IS_V4 (&saddr) &&
+            ip_2_ip4 (&saddr)->addr == htonl (0x7f000001U)) {
+            doh_redirected = 1;
+        }
+
+        b = pbuf_alloc (PBUF_TRANSPORT, (u16_t)r, PBUF_RAM);
+        if (!b)
+            break;
+        memcpy (b->payload, rxbuf, (size_t)r);
+
+        hev_task_mutex_lock (self->mutex);
+        if (self->pcb) {
+            if (doh_redirected && self->pcb->local_port == 53) {
+                saddr = self->pcb->local_ip;
+                port = self->pcb->local_port;
+            }
+            (void)udp_sendfrom (self->pcb, b, &saddr, port);
+        }
+        hev_task_mutex_unlock (self->mutex);
+
+        pbuf_free (b);
+        recv_any = 1;
+    }
+
+    return recv_any;
+}
+
+void
+hev_direct_udp_session_run (HevSocks5SessionUDP *self)
+{
+    HevTask *task = hev_task_self ();
+    unsigned char *rxbuf = NULL;
+    int timeout;
+    int buf_sz;
+    int is_v6 = 0;
+    int released = 0;
+    int fd = -1;
+
+    timeout = hev_config_get_misc_udp_read_write_timeout ();
+    if (timeout <= 0)
+        timeout = 60000;
+    hev_socks5_set_timeout (HEV_SOCKS5 (self), timeout);
+
+    fd = socket (AF_INET6, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd >= 0) {
+        int no = 0;
+        if (setsockopt (fd, IPPROTO_IPV6, IPV6_V6ONLY, &no, sizeof (no)) != 0) {
+            close (fd);
+            fd = -1;
+        } else {
+            is_v6 = 1;
+        }
+    }
+    if (fd < 0) {
+        fd = socket (AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        is_v6 = 0;
+    }
+    if (fd < 0) {
+        LOG_D ("%p direct udp socket failed", self);
+        return;
+    }
+
+    buf_sz = hev_config_get_misc_udp_recv_buffer_size ();
+    if (buf_sz < 65536)
+        buf_sz = 524288;
+    (void)setsockopt (fd, SOL_SOCKET, SO_RCVBUF, &buf_sz, sizeof (buf_sz));
+    (void)setsockopt (fd, SOL_SOCKET, SO_SNDBUF, &buf_sz, sizeof (buf_sz));
+
+#ifdef IP_PMTUDISC_DONT
+    {
+        int pmtu = IP_PMTUDISC_DONT;
+        (void)setsockopt (fd, IPPROTO_IP, IP_MTU_DISCOVER, &pmtu, sizeof (pmtu));
+    }
+#endif
+#ifdef IPV6_PMTUDISC_DONT
+    if (is_v6) {
+        int pmtu6 = IPV6_PMTUDISC_DONT;
+        (void)setsockopt (fd, IPPROTO_IPV6, IPV6_MTU_DISCOVER, &pmtu6,
+                          sizeof (pmtu6));
+    }
+#endif
+
+    if (goodtunnel_protect_fd (fd) < 0) {
+        LOG_D ("%p direct udp protect failed", self);
+        close (fd);
+        return;
+    }
+
+    rxbuf = hev_malloc (GT_DIRECT_UDP_BUF_SIZE);
+    if (!rxbuf) {
+        close (fd);
+        return;
+    }
+
+    hev_task_add_fd (task, fd, POLLIN);
+
+    for (;;) {
+        int sent_any;
+        int recv_any;
+        int done = 0;
+
+        if (!hev_socks5_get_timeout (HEV_SOCKS5 (self)))
+            break;
+
+        sent_any = direct_udp_fwd_f (self, fd, is_v6);
+        recv_any = direct_udp_fwd_b (self, fd, rxbuf, &done);
+
+        if (done)
+            break;
+
+        if (sent_any || recv_any) {
+            released = 0;
+            hev_socks5_tunnel_update_session (
+                hev_socks5_session_get_node (HEV_SOCKS5_SESSION (self)));
+            hev_task_yield (HEV_TASK_YIELD);
+        } else {
+            released =
+                hev_socks5_session_idle_wait (HEV_SOCKS5_SESSION (self),
+                                              released);
+            if (released < 0)
+                break;
+        }
+    }
+
+    hev_free (rxbuf);
+    hev_task_del_fd (task, fd);
+    close (fd);
 }
 
 HevSocks5SessionUDP *
@@ -361,114 +417,10 @@ hev_socks5_session_udp_new (struct udp_pcb *pcb, HevTaskMutex *mutex)
     return self;
 }
 
-static uint16_t
-hev_socks5_addr_get_port (const HevSocks5Addr *addr)
-{
-    uint16_t port = 0;
-
-    switch (addr->atype) {
-    case HEV_SOCKS5_ADDR_TYPE_IPV4:
-        port = addr->ipv4.port;
-        break;
-    case HEV_SOCKS5_ADDR_TYPE_IPV6:
-        port = addr->ipv6.port;
-        break;
-    case HEV_SOCKS5_ADDR_TYPE_NAME:
-        memcpy (&port, addr->domain.addr + addr->domain.len, 2);
-    }
-
-    return port;
-}
-
-static int
-hev_socks5_session_udp_set_upstream_addr (HevSocks5Client *base,
-                                          HevSocks5Addr *addr)
-{
-    HevConfigServer *srv = hev_config_get_socks5_server ();
-    HevSocks5ClientClass *ckptr;
-
-    if (srv->udp_in_udp && srv->udp_addr[0]) {
-        uint16_t port = hev_socks5_addr_get_port (addr);
-        hev_socks5_addr_from_name (addr, srv->udp_addr, port);
-    }
-
-    ckptr = HEV_SOCKS5_CLIENT_CLASS (HEV_SOCKS5_CLIENT_UDP_TYPE);
-    return ckptr->set_upstream_addr (base, addr);
-}
-
-/*
- * Returns -1 when the session is done, otherwise it is idle: 0 if nothing was
- * transferred, 1 if something was.
- */
-static __attribute__ ((noinline)) int
-udp_splice_active (HevSocks5SessionUDP *self, unsigned int size,
-                   unsigned int num, int *res_f, int *res_b)
-{
-    char *buf = alloca (size * num);
-    int busy = 0;
-
-    for (;;) {
-        HevTaskYieldType type;
-
-        if (*res_f >= 0)
-            *res_f = hev_socks5_session_udp_fwd_f (self);
-        if (*res_b >= 0)
-            *res_b = hev_socks5_session_udp_fwd_b (self, buf, size, num);
-
-        if (*res_f > 0 || *res_b > 0)
-            type = HEV_TASK_YIELD;
-        else if ((*res_f & *res_b) == 0)
-            type = HEV_TASK_WAITIO;
-        else
-            break;
-
-        /* Nothing in flight, leave the frame to let the stack be released. */
-        if (type == HEV_TASK_WAITIO)
-            return busy;
-
-        if (task_io_yielder (type, self))
-            break;
-        busy = 1;
-    }
-
-    return -1;
-}
-
 static void
 hev_socks5_session_udp_splice (HevSocks5Session *base)
 {
-    HevSocks5SessionUDP *self = HEV_SOCKS5_SESSION_UDP (base);
-    HevTask *task = hev_task_self ();
-    int res_f = 1, res_b = 1;
-    int released = 0;
-    unsigned int size;
-    int num;
-    int res;
-    int fd;
-
-    LOG_D ("%p socks5 session udp splice", self);
-
-    /* Datagrams plus room for the socks5 header. */
-    size = UDP_BUF_SIZE + 256;
-    num = hev_config_get_misc_udp_copy_buffer_nums ();
-
-    fd = hev_socks5_udp_get_fd (HEV_SOCKS5_UDP (self));
-    if (hev_task_mod_fd (task, fd, POLLIN | POLLOUT) < 0)
-        hev_task_add_fd (task, fd, POLLIN | POLLOUT);
-
-    for (;;) {
-        res = udp_splice_active (self, size, num, &res_f, &res_b);
-        if (res < 0)
-            break;
-        if (res > 0)
-            released = 0;
-
-        if (udp_check_ctrl (HEV_SOCKS5 (self)) < 0)
-            break;
-        released = hev_socks5_session_idle_wait (base, released);
-        if (released < 0)
-            break;
-    }
+    hev_direct_udp_session_run (HEV_SOCKS5_SESSION_UDP (base));
 }
 
 static HevTask *
@@ -499,16 +451,10 @@ int
 hev_socks5_session_udp_construct (HevSocks5SessionUDP *self,
                                   struct udp_pcb *pcb, HevTaskMutex *mutex)
 {
-    HevConfigServer *srv = hev_config_get_socks5_server ();
-    int type;
     int res;
 
-    if (srv->udp_in_udp)
-        type = HEV_SOCKS5_TYPE_UDP_IN_UDP;
-    else
-        type = HEV_SOCKS5_TYPE_UDP_IN_TCP;
-
-    res = hev_socks5_client_udp_construct (&self->base, type);
+    res = hev_socks5_client_udp_construct (&self->base,
+                                           HEV_SOCKS5_TYPE_UDP_IN_UDP);
     if (res < 0)
         return -1;
 
@@ -573,7 +519,6 @@ hev_socks5_session_udp_class (void)
 
     if (!okptr->name) {
         HevSocks5Class *skptr;
-        HevSocks5ClientClass *ckptr;
         HevSocks5SessionIface *siptr;
         void *ptr;
 
@@ -586,9 +531,6 @@ hev_socks5_session_udp_class (void)
 
         skptr = HEV_SOCKS5_CLASS (kptr);
         skptr->binder = hev_socks5_session_bind;
-
-        ckptr = HEV_SOCKS5_CLIENT_CLASS (kptr);
-        ckptr->set_upstream_addr = hev_socks5_session_udp_set_upstream_addr;
 
         siptr = &kptr->session;
         siptr->splicer = hev_socks5_session_udp_splice;

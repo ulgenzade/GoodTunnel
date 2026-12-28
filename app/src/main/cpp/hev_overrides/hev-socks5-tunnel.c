@@ -20,6 +20,9 @@
 
 #include <lwip/tcp.h>
 #include <lwip/udp.h>
+#include <lwip/ip4.h>
+#include <lwip/ip6.h>
+#include <lwip/inet_chksum.h>
 #include <lwip/nd6.h>
 #include <lwip/netif.h>
 #include <lwip/ip4_frag.h>
@@ -57,6 +60,8 @@ enum
 
 volatile int goodtunnel_drop_quic = 0;
 volatile int goodtunnel_doh_port = 0;
+
+extern void hev_direct_udp_session_run (HevSocks5SessionUDP *self);
 
 static int run;
 static atomic_int tsync;
@@ -223,6 +228,17 @@ hev_socks5_session_task_entry (void *data)
 }
 
 static void
+hev_direct_udp_task_entry (void *data)
+{
+    HevSocks5Session *s = data;
+
+    hev_direct_udp_session_run (HEV_SOCKS5_SESSION_UDP (s));
+
+    hev_socks5_tunnel_delete_session (hev_socks5_session_get_node (s));
+    hev_object_unref (HEV_OBJECT (s));
+}
+
+static void
 tcp_pcb_set_gso (struct tcp_pcb *pcb)
 {
     /* Leave room for IP and TCP headers within the 64K packet limit. */
@@ -367,7 +383,7 @@ udp_recv_handler (void *arg, struct udp_pcb *pcb, struct pbuf *p,
     hev_socks5_session_set_task (HEV_SOCKS5_SESSION (udp), task);
     node = hev_socks5_session_get_node (HEV_SOCKS5_SESSION (udp));
     hev_socks5_tunnel_insert_session (node);
-    hev_task_run (task, hev_socks5_session_task_entry, udp);
+    hev_task_run (task, hev_direct_udp_task_entry, udp);
     hev_task_wakeup (task_lwip_timer);
 }
 
@@ -423,6 +439,93 @@ tunnel_compact_pbuf (struct pbuf *buf)
 }
 
 static void
+gt_send_icmp_port_unreach_v4 (struct pbuf *orig)
+{
+    const uint8_t *data = (const uint8_t *)orig->payload;
+    unsigned int ihl;
+    u16_t quote_len;
+    struct pbuf *q;
+    u8_t *icmp;
+    u16_t csum;
+    ip4_addr_t reply_src;
+    ip4_addr_t reply_dest;
+
+    if (orig->len < 28)
+        return;
+    ihl = (unsigned int)(data[0] & 0x0F) * 4U;
+    if (ihl < 20U || orig->len < ihl + 8U)
+        return;
+
+    quote_len = (u16_t)(ihl + 8U);
+    q = pbuf_alloc (PBUF_IP, (u16_t)(8U + quote_len), PBUF_RAM);
+    if (!q)
+        return;
+
+    icmp = (u8_t *)q->payload;
+    memset (icmp, 0, 8);
+    icmp[0] = 3; /* Destination Unreachable */
+    icmp[1] = 3; /* Port Unreachable */
+    memcpy (icmp + 8, data, quote_len);
+
+    csum = inet_chksum (icmp, q->len);
+    memcpy (icmp + 2, &csum, 2);
+
+    memcpy (&reply_dest.addr, data + 12, 4);
+    memcpy (&reply_src.addr, data + 16, 4);
+
+    hev_task_mutex_lock (&mutex);
+    if (netif)
+        (void)ip4_output_if (q, &reply_src, &reply_dest, 64, 0, IP_PROTO_ICMP,
+                             netif);
+    hev_task_mutex_unlock (&mutex);
+
+    pbuf_free (q);
+}
+
+static void
+gt_send_icmp6_port_unreach_v6 (struct pbuf *orig)
+{
+    const uint8_t *data = (const uint8_t *)orig->payload;
+    u16_t quote_len;
+    struct pbuf *q;
+    u8_t *icmp6;
+    u16_t csum;
+    ip6_addr_t reply_src;
+    ip6_addr_t reply_dest;
+
+    if (orig->len < 48)
+        return;
+
+    quote_len = (orig->len < 128) ? orig->len : 128;
+    q = pbuf_alloc (PBUF_IP, (u16_t)(8U + quote_len), PBUF_RAM);
+    if (!q)
+        return;
+
+    icmp6 = (u8_t *)q->payload;
+    memset (icmp6, 0, 8);
+    icmp6[0] = 1; /* Destination Unreachable */
+    icmp6[1] = 4; /* Port Unreachable */
+    memcpy (icmp6 + 8, data, quote_len);
+
+    memcpy (reply_dest.addr, data + 8, 16);
+    memcpy (reply_src.addr, data + 24, 16);
+    ip6_addr_clear_zone (&reply_src);
+    ip6_addr_clear_zone (&reply_dest);
+
+    csum = ip6_chksum_pseudo (q, IP6_NEXTH_ICMP6, q->tot_len, &reply_src,
+                              &reply_dest);
+    memcpy (icmp6 + 2, &csum, 2);
+
+    hev_task_mutex_lock (&mutex);
+    if (netif)
+        (void)ip6_output_if (q, &reply_src, &reply_dest, 64, 0, IP6_NEXTH_ICMP6,
+                             netif);
+    hev_task_mutex_unlock (&mutex);
+
+    pbuf_free (q);
+}
+
+static void
 lwip_io_task_entry (void *data)
 {
     const unsigned int mtu = hev_config_get_tunnel_mtu ();
@@ -455,6 +558,7 @@ lwip_io_task_entry (void *data)
                     uint16_t dst_port =
                         ((uint16_t)data[ihl + 2] << 8) | data[ihl + 3];
                     if (dst_port == 443) {
+                        gt_send_icmp_port_unreach_v4 (buf);
                         pbuf_free (buf);
                         continue;
                     }
@@ -463,6 +567,7 @@ lwip_io_task_entry (void *data)
                        buf->tot_len >= 48 && data[6] == IP_PROTO_UDP) {
                 uint16_t dst_port = ((uint16_t)data[42] << 8) | data[43];
                 if (dst_port == 443) {
+                    gt_send_icmp6_port_unreach_v6 (buf);
                     pbuf_free (buf);
                     continue;
                 }

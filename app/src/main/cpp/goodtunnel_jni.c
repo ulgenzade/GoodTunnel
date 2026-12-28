@@ -130,17 +130,40 @@ static bool invoke_socket_protector(int fd) {
     return protected_ok == JNI_TRUE;
 }
 
+int goodtunnel_protect_fd(int fd) {
+    if (fd < 0) {
+        return -1;
+    }
+    if (!atomic_load_explicit(&g_require_socket_protect, memory_order_acquire)) {
+        return 0;
+    }
+    return invoke_socket_protector(fd) ? 0 : -1;
+}
+
 int __wrap_socket(int domain, int type, int protocol) {
     int fd = __real_socket(domain, type, protocol);
-    if (fd >= 0 &&
-        g_is_proxy_thread &&
-        (domain == AF_INET || domain == AF_INET6) &&
-        atomic_load_explicit(&g_require_socket_protect, memory_order_acquire)) {
-        if (!invoke_socket_protector(fd)) {
-            LOGW("Socket protect callback failed for fd=%d; closing socket", fd);
-            close(fd);
-            errno = EACCES;
-            return -1;
+    if (fd >= 0 && g_is_proxy_thread) {
+        int base_type = type & ~(SOCK_NONBLOCK | SOCK_CLOEXEC);
+        if (base_type == SOCK_DGRAM && (domain == AF_INET || domain == AF_INET6)) {
+#ifdef IP_PMTUDISC_DONT
+            int pmtu_opt = IP_PMTUDISC_DONT;
+            (void)__real_setsockopt(fd, IPPROTO_IP, IP_MTU_DISCOVER, &pmtu_opt, sizeof(pmtu_opt));
+#endif
+#ifdef IPV6_PMTUDISC_DONT
+            if (domain == AF_INET6) {
+                int pmtu6_opt = IPV6_PMTUDISC_DONT;
+                (void)__real_setsockopt(fd, IPPROTO_IPV6, IPV6_MTU_DISCOVER, &pmtu6_opt, sizeof(pmtu6_opt));
+            }
+#endif
+        }
+        if ((domain == AF_INET || domain == AF_INET6) &&
+            atomic_load_explicit(&g_require_socket_protect, memory_order_acquire)) {
+            if (!invoke_socket_protector(fd)) {
+                LOGW("Socket protect callback failed for fd=%d; closing socket", fd);
+                close(fd);
+                errno = EACCES;
+                return -1;
+            }
         }
     }
     return fd;
@@ -202,12 +225,12 @@ static void free_proxy_args(ProxyThreadArgs *ctx) {
 static void reset_byedpi_defaults(void) {
     memset(&params, 0, sizeof(params));
     params.await_int = 10;
-    params.ipv6 = 0;
+    params.ipv6 = 1;
     params.resolve = 1;
     params.udp = 1;
     params.max_open = 2048;
     params.bfsize = 32768;
-    params.baddr.in.sin_family = AF_INET;
+    params.baddr.in6.sin6_family = AF_INET6;
     params.laddr.in.sin_family = AF_INET;
     params.debug = 0;
 

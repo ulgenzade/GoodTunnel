@@ -29,13 +29,18 @@ class DpiEngineConfigBuilderTest {
             listOf(
                 "-i", "127.0.0.1",
                 "-p", "34567",
+                "-T", "2.5:2048",
                 "--split", "1+s", "--disorder", "3+s", "--tlsrec", "1+s",
-                "-A", "torst",
-                "--split", "1", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d"
+                "-A", "torst,redirect",
+                "-u", "600",
+                "--split", "1", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d",
+                "-A", "torst,redirect",
+                "-u", "600",
+                "--fake", "-1", "--ttl", "5", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d"
             ),
             args
         )
-        assertEquals(8500, DpiEngineConfigBuilder.DEFAULT_TUN_MTU)
+        assertEquals(1400, DpiEngineConfigBuilder.DEFAULT_TUN_MTU)
         assertFalse(args.contains("-K"))
         assertFalse(args.contains("u"))
         assertFalse(args.contains("-a"))
@@ -53,9 +58,14 @@ class DpiEngineConfigBuilderTest {
             listOf(
                 "-i", "127.0.0.1",
                 "-p", "41234",
+                "-T", "2.5:2048",
                 "--proto", "t", "--split", "1+s", "--tlsrec", "1+s",
-                "-A", "torst",
-                "--disorder", "1+s", "--tlsrec", "1+s"
+                "-A", "torst,redirect",
+                "-u", "600",
+                "--disorder", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d",
+                "-A", "torst,redirect",
+                "-u", "600",
+                "--fake", "-1", "--ttl", "5", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d"
             ),
             argsWithProto
         )
@@ -76,10 +86,22 @@ class DpiEngineConfigBuilderTest {
         assertFalse(args.contains("-/"))
         assertFalse(args.contains("ssl_err"))
         assertFalse(args.contains("--oob"))
-        assertFalse(args.contains("--fake"))
-        assertFalse(args.contains("-u"))
         assertFalse(args.contains("-K"))
-        assertEquals(listOf("--split", "1", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d"), args.takeLast(8))
+        assertFalse(args.contains("-a"))
+        assertEquals(
+            listOf(
+                "-T", "2.5:2048",
+                "-H", "/data/bypass.txt", "-A", "n",
+                "--disorder", "3+s", "--tlsrec", "3+s",
+                "-A", "torst,redirect",
+                "-u", "600",
+                "--split", "1", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d",
+                "-A", "torst,redirect",
+                "-u", "600",
+                "--fake", "-1", "--ttl", "5", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d"
+            ),
+            args.drop(4)
+        )
     }
 
     @Test
@@ -98,7 +120,8 @@ class DpiEngineConfigBuilderTest {
             ),
             args
         )
-        assertFalse(args.contains("torst"))
+        assertFalse(args.contains("-T"))
+        assertFalse(args.contains("-A"))
     }
 
     @Test

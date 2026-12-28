@@ -762,6 +762,7 @@ class SmartProfileSelector(
             val baseTargets = listOf(
                 ProbeTarget(host = "www.roblox.com", port = 443, category = TargetCategory.ROBLOX_R1),
                 ProbeTarget(host = "apis.roblox.com", port = 443, category = TargetCategory.ROBLOX_R1),
+                ProbeTarget(host = "devforum.roblox.com", port = 443, category = TargetCategory.ROBLOX_R1),
                 ProbeTarget(host = "arkoselabs.com", port = 443, category = TargetCategory.ROBLOX_R1),
                 ProbeTarget(host = "tr.rbxcdn.com", port = 443, category = TargetCategory.ROBLOX_R2),
                 ProbeTarget(host = "gamejoin.roblox.com", port = 443, category = TargetCategory.ROBLOX_R3, requiresUdp = true),

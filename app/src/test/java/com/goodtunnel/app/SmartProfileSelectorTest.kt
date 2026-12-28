@@ -37,6 +37,7 @@ class SmartProfileSelectorTest {
         val targets = SmartProfileSelector.defaultTargets(listOf("vsco.co"))
 
         assertFalse(targets.any { it.host == "www.wikipedia.org" })
+        assertTrue(targets.any { it.host == "devforum.roblox.com" && it.category == TargetCategory.ROBLOX_R1 })
 
         val btkHosts = targets
             .filter { it.category == TargetCategory.BTK_BLOCKED }

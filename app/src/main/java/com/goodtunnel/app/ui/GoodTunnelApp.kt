@@ -385,10 +385,10 @@ private fun WhatsNewSheet(
 
     val highlights = remember {
         listOf(
-            "Yenilenen DPI, Tünel & Post-Quantum TLS 1.3 Motoru" to "Yeni nesil TLS 1.3 (X25519MLKEM768) paketleri için MTU 8500 ve çift SNI ayrıştırma (--split 1 --split 1+s --tlsrec 1+s), 5G/mobil ağlarda bağlantı düşmelerini önleyen TCP_SYNCNT iyileştirmesi ve 2 kat artırılmış eşzamanlı bağlantı kapasitesi.",
-            "Hızlandırılmış Şifreli DNS (DoH) Proxy" to "HTTP Keep-Alive, tek uçuşlu (single-flight) sorgu birleştirme, 1024 girdilik LRU önbellek ve gizlilik dostu yedekleme (Cloudflare ↔ Google).",
-            "Test Siteleri Yönetimi & Okunabilir Profiller" to "Tanılama ve Ayarlar üzerinden 15 varsayılan test sitesini görüntüleme, özel test alan adı ekleme/kaldırma ve kesilmeden okunan profil açıklamaları.",
-            "Play Protect Temizliği & Linux Masaüstü Sürümü" to "Gereksiz kurulum izni kaldırıldı, gizlilik odaklı yeni imza sertifikasına geçildi, güncellemeler doğrudan GitHub Releases'e yönlendirildi ve resmi Linux masaüstü uygulaması (.AppImage / .deb / .rpm) yayınlandı."
+            "Oyunlara Özel Ekspres UDP Hattı (Zero-Hop Direct UDP)" to "Roblox, Discord Ses ve online oyun UDP paketleri artık SOCKS5 proxy kuyruğuna girmeden doğrudan yönlendirilir; ekstra ping ve takılma sıfırlanır.",
+            "Mobil Veriye Uygun MTU 1400 & PQ-TLS Birleştirme" to "4G/5G ve PPPoE ağlarında paket kaybını önleyen MTU 1400 ile birlikte büyük TLS 1.3 (X25519MLKEM768) paketlerinin tünel girişinde eksiksiz birleştirilmesi.",
+            "0.1 ms QUIC Fallback & HTTP/2 Şifreli DNS (DoH)" to "UDP/443 engellemesinde anında ICMP Port Unreachable ile 0.1 ms TCP geçişi, OkHttp HTTP/2 çoklu DNS sorguları, 600 ms yedek yarışı ve Stale-While-Revalidate önbelleği.",
+            "Dual-Stack IPv6, Kara Delik Kurtarma & 3-Katmanlı Fallback" to "IPv6 bağlantıları için tam destek, sessiz engellerde 2.5 sn'de otomatik yedek stratejiye geçen -T 2.5:2048 kurtarması, 3 aşamalı fallback ve devforum.roblox.com dahil 16 test hedefi."
         )
     }
 

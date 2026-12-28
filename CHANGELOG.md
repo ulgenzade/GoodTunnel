@@ -4,6 +4,25 @@ Bu belgede GoodTunnel sürümlerinde eklenen yeni özellikler, iyileştirmeler v
 
 ---
 
+## [2.2.1] - 2026-12-28
+
+### Zero-Hop Direct UDP, MTU 1400 & PQ-TLS 1.3 İyileştirmesi
+- **Oyunlara Özel Ekspres UDP Hattı (Zero-Hop Direct UDP):** Oyun ve ses UDP trafiği (Roblox RakNet, Discord Ses) artık `ciadpi` SOCKS5 TCP kontrol hattını ve tek-thread UDP relay kuyruğunu tamamen atlayarak dual-stack (`AF_INET6`/`IPV6_V6ONLY=0`) UDP soketleri ve 512 KB tamponla doğrudan yönlendirilir; ekstra ping ve rubberbanding sıfırlanır.
+- **Fragmentasyonsuz MTU `1400` & `IP_PMTUDISC_DONT`:** 4G/5G mobil veri, Wi-Fi ve PPPoE ağlarında UDP paket kaybını önlemek için TUN `MTU 1400` değerine alındı; `IP_PMTUDISC_DONT` / `IPV6_PMTUDISC_DONT` ile düşük MTU'lu ağlarda `EMSGSIZE` paket düşmesi engellendi.
+- **İlk-Uçuş PQ-TLS 1.3 ClientHello Birleştirme:** Büyük Post-Quantum TLS 1.3 (`X25519MLKEM768`) ClientHello paketleri tünel girişinde (40 ms üst sınır, HTTP/diğer TCP için 0 ms gecikme, ilk segmentte `TF_ACK_NOW`) tek parça halinde birleştirilerek `ciadpi`'ye eksiksiz iletilir.
+
+### 0.1 ms QUIC Fallback & HTTP/2 Şifreli DNS (DoH)
+- **Anında ICMP / ICMPv6 Port Unreachable:** `UDP/443` (QUIC) paketleri sessizce düşürülmek yerine anında ICMP/ICMPv6 Port Unreachable ile yanıtlanarak tarayıcıların saniyelerce beklemeden ~0.1 ms'de TCP/TLS 1.3'e düşmesi sağlandı; tüm 9 varsayılan profilde `dropQuic: true` etkinleştirildi.
+- **HTTP/2 Multiplexed DoH (`OkHttp 4.12.0`):** Tek paylaşımlı HTTP/2 bağlantı havuzu ve tünel açılışında arka plan `prewarm()` ile paralel DNS çözümleme hızlandırıldı.
+- **Hedged Failover & Stale-While-Revalidate:** Birincil DoH `600 ms` içinde yanıt vermezse veya erken düşerse yedek DoH paralel yarışır; `2048` girdilik önbellek gerçek DNS TTL (`120–1800 sn`) değerini kullanır ve süresi dolan kayıtları `+600 sn` boyunca **0 ms'de** sunup arka planda sessizce yeniler.
+
+### Dual-Stack IPv6, Kara Delik Kurtarma & 3-Katmanlı Fallback
+- **Dual-Stack IPv6 (`params.ipv6 = 1`):** `ciadpi` üzerindeki IPv6 kısıtı kaldırılarak 5G/modern ağlardaki IPv6 bağlantıları tam desteklendi.
+- **Blackhole Timeout Recovery & 3-Katmanlı Strateji:** İlk 2 KB el sıkışma için `-T 2.5:2048` zaman aşımı, `-u 600` (10 dk IP strateji önbelleği) ve 3 aşamalı `torst,redirect` fallback (`split+tlsrec` → `disorder+tlsrec` → `fake+ttl 5+split+tlsrec`) eklendi.
+- **Yeni Test Hedefi:** `devforum.roblox.com` varsayılan strateji tarama listesine eklendi (toplam 16 hedef).
+
+---
+
 ## [2.2.0] - 2026-12-28
 
 ### Android DPI, Tünel ve Post-Quantum TLS 1.3 Yenilemesi

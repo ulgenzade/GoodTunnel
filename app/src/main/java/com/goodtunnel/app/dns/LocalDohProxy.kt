@@ -6,27 +6,27 @@ import java.io.DataOutputStream
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
-import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.Socket
 import java.net.SocketAddress
 import java.net.SocketException
-import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
-import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.selects.select
 
 /**
  * Canlı DNS monitörü için RAM üzerinde tutulan tekil DNS çözümleme kaydı.
@@ -79,8 +79,15 @@ class LocalDohProxy {
 
     private data class CacheEntry(
         val response: ByteArray,
-        val expiresAtNanos: Long
+        val softExpiresAtNanos: Long,
+        val hardExpiresAtNanos: Long
     )
+
+    private sealed class CacheLookup {
+        data class Fresh(val response: ByteArray) : CacheLookup()
+        data class Stale(val response: ByteArray) : CacheLookup()
+        data object Miss : CacheLookup()
+    }
 
     private val stateLock = Any()
     private val cacheLock = Any()
@@ -152,6 +159,10 @@ class LocalDohProxy {
                     handleQuery(boundSocket, queryBytes, clientAddr)
                 }
             }
+        }
+
+        proxyScope.launch {
+            DohResolver.prewarm(preset, normalizedUrl, socketProtector)
         }
 
         return localPort
@@ -245,23 +256,46 @@ class LocalDohProxy {
         val cacheKey = buildCacheKey(query, domain)
 
         if (cacheKey != null) {
-            val cachedBytes = getCachedResponse(cacheKey, startNanos)
-            if (cachedBytes != null && cachedBytes.size >= DNS_HEADER_BYTES) {
-                val reply = cachedBytes.copyOf()
-                reply[0] = query[0]
-                reply[1] = query[1]
-                sendUdpReply(boundSocket, reply, clientAddr)
-                val latencyMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L)
-                LiveDnsMonitor.record(
-                    LiveDnsEntry(
-                        domain = domain,
-                        latencyMs = latencyMs,
-                        cached = true,
-                        success = true,
-                        presetName = config.label
+            when (val lookup = getCachedResponse(cacheKey, startNanos)) {
+                is CacheLookup.Fresh -> {
+                    val reply = lookup.response.copyOf()
+                    reply[0] = query[0]
+                    reply[1] = query[1]
+                    sendUdpReply(boundSocket, reply, clientAddr)
+                    val latencyMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L)
+                    LiveDnsMonitor.record(
+                        LiveDnsEntry(
+                            domain = domain,
+                            latencyMs = latencyMs,
+                            cached = true,
+                            success = true,
+                            presetName = config.label
+                        )
                     )
-                )
-                return
+                    return
+                }
+
+                is CacheLookup.Stale -> {
+                    val reply = lookup.response.copyOf()
+                    reply[0] = query[0]
+                    reply[1] = query[1]
+                    sendUdpReply(boundSocket, reply, clientAddr)
+                    val latencyMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L)
+                    LiveDnsMonitor.record(
+                        LiveDnsEntry(
+                            domain = domain,
+                            latencyMs = latencyMs,
+                            cached = true,
+                            success = true,
+                            presetName = config.label
+                        )
+                    )
+                    // Arka planda sessizce yenile (single-flight).
+                    triggerBackgroundRefresh(queryGen, cacheKey, query, config, protector)
+                    return
+                }
+
+                CacheLookup.Miss -> Unit
             }
         }
 
@@ -371,32 +405,100 @@ class LocalDohProxy {
         }
     }
 
+    private fun triggerBackgroundRefresh(
+        queryGen: Long,
+        cacheKey: String,
+        query: ByteArray,
+        config: Config,
+        socketProtector: ((Socket) -> Boolean)?
+    ) {
+        val proxyScope = synchronized(stateLock) { scope } ?: return
+        val inFlightKey = "$queryGen|$cacheKey"
+        val myDeferred = CompletableDeferred<ByteArray?>()
+        if (inFlightQueries.putIfAbsent(inFlightKey, myDeferred) != null) {
+            return
+        }
+        proxyScope.launch {
+            var resolvedPayload: ByteArray? = null
+            try {
+                resolvedPayload = resolveWithFailover(query, config, socketProtector).first
+                if (resolvedPayload != null &&
+                    resolvedPayload.size >= DNS_HEADER_BYTES &&
+                    configGeneration.get() == queryGen
+                ) {
+                    putCachedResponse(cacheKey, resolvedPayload, System.nanoTime())
+                }
+            } finally {
+                myDeferred.complete(resolvedPayload)
+                inFlightQueries.remove(inFlightKey, myDeferred)
+            }
+        }
+    }
+
     private suspend fun resolveWithFailover(
         query: ByteArray,
         config: Config,
         socketProtector: ((Socket) -> Boolean)?
     ): Pair<ByteArray?, String> {
         val customUrl = config.customEndpointUrl
-        val primary = if (customUrl != null) {
-            resolveViaCustomEndpoint(query, customUrl, socketProtector = socketProtector)
-        } else {
-            DohResolver.resolveWireQuery(query, config.preset, socketProtector = socketProtector)
-        }.getOrNull()
+        val failoverPreset = fallbackPresetFor(config.preset, customUrl)
 
-        if (primary != null && primary.size >= DNS_HEADER_BYTES) {
-            return primary to config.label
+        if (failoverPreset == null) {
+            val single = if (customUrl != null) {
+                resolveViaCustomEndpoint(query, customUrl, socketProtector = socketProtector)
+            } else {
+                DohResolver.resolveWireQuery(query, config.preset, socketProtector = socketProtector)
+            }.getOrNull()
+            return if (single != null && single.size >= DNS_HEADER_BYTES) {
+                single to config.label
+            } else {
+                null to config.label
+            }
         }
 
-        val failoverPreset = fallbackPresetFor(config.preset, customUrl) ?: return null to config.label
-        val secondary = DohResolver.resolveWireQuery(
-            dnsQuery = query,
-            preset = failoverPreset,
-            socketProtector = socketProtector
-        ).getOrNull()
-        if (secondary != null && secondary.size >= DNS_HEADER_BYTES) {
-            return secondary to "${failoverPreset.displayName} (Yedek)"
+        val secondaryLabel = "${failoverPreset.displayName} (Yedek)"
+        return coroutineScope {
+            val primaryDone = CompletableDeferred<ByteArray?>()
+            val primary = async {
+                val res = DohResolver.resolveWireQuery(
+                    dnsQuery = query,
+                    preset = config.preset,
+                    socketProtector = socketProtector
+                ).getOrNull()?.takeIf { it.size >= DNS_HEADER_BYTES }
+                primaryDone.complete(res)
+                res
+            }
+
+            // 600ms içinde primary dönmezse veya erken hata verirse secondary'yi paralel başlat.
+            val secondary = async {
+                val timer = async { delay(HEDGED_FAILOVER_DELAY_MS) }
+                val earlyPrimary = select<ByteArray?> {
+                    primaryDone.onAwait { it }
+                    timer.onAwait { null }
+                }
+                timer.cancel()
+                if (earlyPrimary != null) {
+                    return@async null
+                }
+                DohResolver.resolveWireQuery(
+                    dnsQuery = query,
+                    preset = failoverPreset,
+                    socketProtector = socketProtector
+                ).getOrNull()?.takeIf { it.size >= DNS_HEADER_BYTES }
+            }
+
+            val firstResult = select<Pair<ByteArray?, String>> {
+                primary.onAwait { res ->
+                    if (res != null) res to config.label else (secondary.await() to secondaryLabel)
+                }
+                secondary.onAwait { res ->
+                    if (res != null) res to secondaryLabel else (primary.await() to config.label)
+                }
+            }
+            if (primary.isActive) primary.cancel()
+            if (secondary.isActive) secondary.cancel()
+            if (firstResult.first != null) firstResult else (null to config.label)
         }
-        return null to config.label
     }
 
     private fun sendUdpReply(
@@ -410,28 +512,35 @@ class LocalDohProxy {
         }
     }
 
-    private fun getCachedResponse(key: String, nowNanos: Long): ByteArray? {
+    private fun getCachedResponse(key: String, nowNanos: Long): CacheLookup {
         synchronized(cacheLock) {
-            val entry = cache[key] ?: return null
-            if (nowNanos >= entry.expiresAtNanos) {
+            val entry = cache[key] ?: return CacheLookup.Miss
+            if (nowNanos >= entry.hardExpiresAtNanos) {
                 cache.remove(key)
-                return null
+                return CacheLookup.Miss
             }
-            return entry.response
+            if (nowNanos < entry.softExpiresAtNanos) {
+                return CacheLookup.Fresh(entry.response)
+            }
+            return CacheLookup.Stale(entry.response)
         }
     }
 
     private fun putCachedResponse(key: String, response: ByteArray, nowNanos: Long) {
+        val ttlSeconds = extractMinTtlSeconds(response)
+        val softExpiresAt = nowNanos + ttlSeconds * 1_000_000_000L
+        val hardExpiresAt = softExpiresAt + STALE_GRACE_SECONDS * 1_000_000_000L
         synchronized(cacheLock) {
             val iterator = cache.entries.iterator()
             while (iterator.hasNext()) {
-                if (nowNanos >= iterator.next().value.expiresAtNanos) {
+                if (nowNanos >= iterator.next().value.hardExpiresAtNanos) {
                     iterator.remove()
                 }
             }
             cache[key] = CacheEntry(
                 response = response.copyOf(),
-                expiresAtNanos = nowNanos + CACHE_TTL_NANOS
+                softExpiresAtNanos = softExpiresAt,
+                hardExpiresAtNanos = hardExpiresAt
             )
         }
     }
@@ -441,52 +550,13 @@ class LocalDohProxy {
         endpointUrl: String,
         timeoutMs: Int = DOH_TIMEOUT_MS,
         socketProtector: ((Socket) -> Boolean)? = null
-    ): Result<ByteArray> = withContext(Dispatchers.IO) {
-        runCatching {
-            require(dnsQuery.size in DNS_HEADER_BYTES..MAX_DOH_WIRE_BYTES) {
-                "Geçersiz DNS sorgu boyutu"
-            }
-            val validEndpoint = DohResolver.validateCustomDohUrl(endpointUrl).getOrThrow()
-            val parsedUrl = URL(validEndpoint)
-            val connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
-                if (this is HttpsURLConnection && socketProtector != null) {
-                    sslSocketFactory = DohResolver.createProtectedSslSocketFactory(socketProtector)
-                }
-                requestMethod = "POST"
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
-                instanceFollowRedirects = false
-                doOutput = true
-                useCaches = false
-                setRequestProperty("Content-Type", "application/dns-message")
-                setRequestProperty("Accept", "application/dns-message")
-                setRequestProperty("Connection", "keep-alive")
-            }
-            try {
-                connection.outputStream.use { out ->
-                    out.write(dnsQuery)
-                    out.flush()
-                }
-                val code = connection.responseCode
-                if (code !in 200..299) {
-                    runCatching { connection.errorStream?.close() }
-                    runCatching { connection.disconnect() }
-                    error("DoH HTTP hatası: $code")
-                }
-                val responseBytes = connection.inputStream.use { input ->
-                    DohResolver.readBoundedBytes(input, MAX_DOH_WIRE_BYTES)
-                }
-                if (responseBytes.size !in DNS_HEADER_BYTES..MAX_DOH_WIRE_BYTES) {
-                    error("Geçersiz DoH yanıt boyutu: ${responseBytes.size}")
-                }
-                responseBytes
-            } catch (t: Throwable) {
-                runCatching { connection.errorStream?.close() }
-                runCatching { connection.disconnect() }
-                throw t
-            }
-        }
-    }
+    ): Result<ByteArray> = DohResolver.resolveWireQuery(
+        dnsQuery = dnsQuery,
+        preset = DohPreset.CUSTOM,
+        timeoutMs = timeoutMs,
+        customEndpointUrl = endpointUrl,
+        socketProtector = socketProtector
+    )
 
     private fun buildCacheKey(wire: ByteArray, domain: String): String? {
         if (wire.size < DNS_HEADER_BYTES) return null
@@ -526,9 +596,11 @@ class LocalDohProxy {
     companion object {
         private const val DNS_HEADER_BYTES = 12
         private const val MAX_UDP_PACKET_BYTES = 4096
-        private const val MAX_DOH_WIRE_BYTES = 65535
-        private const val MAX_CACHE_ENTRIES = 1024
-        private const val CACHE_TTL_NANOS = 60_000_000_000L
+        private const val MAX_CACHE_ENTRIES = 2048
+        internal const val MIN_CACHE_TTL_SECONDS = 120L
+        internal const val MAX_CACHE_TTL_SECONDS = 1800L
+        internal const val STALE_GRACE_SECONDS = 600L
+        private const val HEDGED_FAILOVER_DELAY_MS = 600L
         private const val DOH_TIMEOUT_MS = 3500
         private const val MAX_COMPRESSION_JUMPS = 16
         private const val MAX_DOMAIN_LENGTH = 255
@@ -545,6 +617,63 @@ class LocalDohProxy {
                 DohPreset.GOOGLE -> DohPreset.CLOUDFLARE
                 else -> null
             }
+        }
+
+        /**
+         * DNS yanıtındaki Answer RR kayıtlarının en küçük TTL değerini çıkarır
+         * ve [MIN_CACHE_TTL_SECONDS]..[MAX_CACHE_TTL_SECONDS] aralığına sıkıştırır.
+         */
+        internal fun extractMinTtlSeconds(wire: ByteArray): Long {
+            if (wire.size < DNS_HEADER_BYTES) return MIN_CACHE_TTL_SECONDS
+            val qdCount = ((wire[4].toInt() and 0xFF) shl 8) or (wire[5].toInt() and 0xFF)
+            val anCount = ((wire[6].toInt() and 0xFF) shl 8) or (wire[7].toInt() and 0xFF)
+            if (anCount <= 0) return MIN_CACHE_TTL_SECONDS
+
+            var offset = DNS_HEADER_BYTES
+            repeat(qdCount) {
+                offset = skipWireName(wire, offset) ?: return MIN_CACHE_TTL_SECONDS
+                if (offset + 4 > wire.size) return MIN_CACHE_TTL_SECONDS
+                offset += 4
+            }
+
+            var minTtl = Long.MAX_VALUE
+            repeat(anCount) {
+                offset = skipWireName(wire, offset) ?: return@repeat
+                if (offset + 10 > wire.size) return if (minTtl == Long.MAX_VALUE) MIN_CACHE_TTL_SECONDS else minTtl.coerceIn(MIN_CACHE_TTL_SECONDS, MAX_CACHE_TTL_SECONDS)
+                val ttl = ((wire[offset + 4].toLong() and 0xFF) shl 24) or
+                    ((wire[offset + 5].toLong() and 0xFF) shl 16) or
+                    ((wire[offset + 6].toLong() and 0xFF) shl 8) or
+                    (wire[offset + 7].toLong() and 0xFF)
+                val rdLength = ((wire[offset + 8].toInt() and 0xFF) shl 8) or (wire[offset + 9].toInt() and 0xFF)
+                offset += 10 + rdLength
+                if (offset > wire.size) return if (minTtl == Long.MAX_VALUE) MIN_CACHE_TTL_SECONDS else minTtl.coerceIn(MIN_CACHE_TTL_SECONDS, MAX_CACHE_TTL_SECONDS)
+                if (ttl in 1L..0x7FFFFFFFL && ttl < minTtl) {
+                    minTtl = ttl
+                }
+            }
+            return if (minTtl == Long.MAX_VALUE) {
+                MIN_CACHE_TTL_SECONDS
+            } else {
+                minTtl.coerceIn(MIN_CACHE_TTL_SECONDS, MAX_CACHE_TTL_SECONDS)
+            }
+        }
+
+        private fun skipWireName(wire: ByteArray, startOffset: Int): Int? {
+            var offset = startOffset
+            var jumps = 0
+            while (offset < wire.size) {
+                val len = wire[offset].toInt() and 0xFF
+                if (len == 0) {
+                    return offset + 1
+                }
+                if ((len and 0xC0) == 0xC0) {
+                    if (offset + 1 >= wire.size || ++jumps > MAX_COMPRESSION_JUMPS) return null
+                    return offset + 2
+                }
+                if ((len and 0xC0) != 0) return null
+                offset += 1 + len
+            }
+            return null
         }
 
         private fun findQuestionTypeOffset(query: ByteArray): Int? {

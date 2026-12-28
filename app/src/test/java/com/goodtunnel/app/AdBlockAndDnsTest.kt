@@ -333,4 +333,35 @@ class AdBlockAndDnsTest {
             )
         )
     }
+
+    @Test
+    fun localDohProxyClampsExtractedDnsAnswerTtl() {
+        fun buildAnswerWithTtl(ttlSeconds: Int): ByteArray {
+            val out = java.io.ByteArrayOutputStream()
+            val dos = java.io.DataOutputStream(out)
+            dos.writeShort(0x1234) // TxID
+            dos.writeShort(0x8180) // QR=1, RD=1, RA=1
+            dos.writeShort(1)      // QDCOUNT
+            dos.writeShort(1)      // ANCOUNT
+            dos.writeShort(0)      // NSCOUNT
+            dos.writeShort(0)      // ARCOUNT
+            // Question: example.com A IN
+            dos.writeByte(7); dos.write("example".toByteArray(Charsets.US_ASCII))
+            dos.writeByte(3); dos.write("com".toByteArray(Charsets.US_ASCII))
+            dos.writeByte(0)
+            dos.writeShort(1); dos.writeShort(1)
+            // Answer: pointer to 12, A, IN, TTL, RDLENGTH=4, 93.184.216.34
+            dos.writeShort(0xC00C)
+            dos.writeShort(1); dos.writeShort(1)
+            dos.writeInt(ttlSeconds)
+            dos.writeShort(4)
+            dos.write(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+            dos.flush()
+            return out.toByteArray()
+        }
+
+        assertEquals(120L, LocalDohProxy.extractMinTtlSeconds(buildAnswerWithTtl(30)))
+        assertEquals(300L, LocalDohProxy.extractMinTtlSeconds(buildAnswerWithTtl(300)))
+        assertEquals(1800L, LocalDohProxy.extractMinTtlSeconds(buildAnswerWithTtl(7200)))
+    }
 }
