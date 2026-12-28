@@ -160,7 +160,7 @@ class ProfileSerializationTest {
                 "-p", "1080",
                 "--disorder", "3+s", "--tlsrec", "3+s",
                 "-A", "torst",
-                "--split", "1", "--tlsrec", "1+s", "--mod-http", "h,d"
+                "--split", "1", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d"
             ),
             built
         )

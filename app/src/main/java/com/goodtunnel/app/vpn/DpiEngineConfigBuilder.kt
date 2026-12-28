@@ -18,14 +18,14 @@ import kotlinx.coroutines.withContext
 object DpiEngineConfigBuilder {
     const val SOCKS_HOST = "127.0.0.1"
     const val DEFAULT_SOCKS_PORT = 10808
-    const val DEFAULT_TUN_MTU = 1500
+    const val DEFAULT_TUN_MTU = 8500
     const val DYNAMIC_PORT_MIN = 20000
     const val DYNAMIC_PORT_SPAN = 40000
 
     private val portRandom = SecureRandom()
 
     private val DEFAULT_FALLBACK_PRIMARY_ARGS = listOf("--split", "1+s", "--tlsrec", "1+s")
-    private val FALLBACK_CLEAN_TLSREC = listOf("--split", "1", "--tlsrec", "1+s", "--mod-http", "h,d")
+    private val FALLBACK_CLEAN_TLSREC = listOf("--split", "1", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d")
     private val FALLBACK_LIGHT_DISORDER = listOf("--disorder", "1+s", "--tlsrec", "1+s")
 
     private data class ParsedProfileGroups(

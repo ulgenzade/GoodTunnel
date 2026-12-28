@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <getopt.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -41,6 +42,7 @@ extern int ciadpi_main(int argc, char **argv);
 extern int server_fd;
 extern int __real_socket(int domain, int type, int protocol);
 extern int __real_listen(int sockfd, int backlog);
+extern int __real_setsockopt(int sockfd, int level, int optname, const void *optval, socklen_t optlen);
 extern volatile int goodtunnel_drop_quic;
 extern volatile int goodtunnel_doh_port;
 
@@ -156,6 +158,21 @@ int __wrap_daemon(int nochdir, int noclose) {
     return -1;
 }
 
+int __wrap_setsockopt(int sockfd, int level, int optname, const void *optval, socklen_t optlen) {
+    if (g_is_proxy_thread &&
+        level == IPPROTO_TCP &&
+        optname == TCP_SYNCNT &&
+        optval != NULL &&
+        optlen == sizeof(int)) {
+        int val = *(const int *)optval;
+        if (val < 3) {
+            int clamped = 3;
+            return __real_setsockopt(sockfd, level, optname, &clamped, sizeof(clamped));
+        }
+    }
+    return __real_setsockopt(sockfd, level, optname, optval, optlen);
+}
+
 /* --------------------------------------------------------------------------
  * byedpi (ciadpi) Lifecycle State
  * -------------------------------------------------------------------------- */
@@ -188,7 +205,7 @@ static void reset_byedpi_defaults(void) {
     params.ipv6 = 0;
     params.resolve = 1;
     params.udp = 1;
-    params.max_open = 1024;
+    params.max_open = 2048;
     params.bfsize = 32768;
     params.baddr.in.sin_family = AF_INET;
     params.laddr.in.sin_family = AF_INET;

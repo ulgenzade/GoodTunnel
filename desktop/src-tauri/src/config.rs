@@ -16,7 +16,7 @@ const DEFAULT_PROFILES_JSON: &str =
     include_str!("../../../app/src/main/assets/profiles/default_profiles.json");
 
 const DEFAULT_FALLBACK_PRIMARY: &[&str] = &["--split", "1+s", "--tlsrec", "1+s"];
-const FALLBACK_CLEAN_TLSREC: &[&str] = &["--split", "1", "--tlsrec", "1+s", "--mod-http", "h,d"];
+const FALLBACK_CLEAN_TLSREC: &[&str] = &["--split", "1", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d"];
 const FALLBACK_LIGHT_DISORDER: &[&str] = &["--disorder", "1+s", "--tlsrec", "1+s"];
 
 pub fn load_default_profiles() -> Vec<DpiProfile> {

@@ -207,6 +207,7 @@ target_link_options(goodtunnel_jni PRIVATE
     -Wl,--wrap=socket
     -Wl,--wrap=listen
     -Wl,--wrap=daemon
+    -Wl,--wrap=setsockopt
     -Wl,-z,max-page-size=16384
     -Wl,-z,common-page-size=16384
 )

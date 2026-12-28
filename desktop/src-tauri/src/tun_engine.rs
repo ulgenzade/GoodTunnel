@@ -35,7 +35,7 @@ pub struct TunSession {
 #[cfg(target_os = "linux")]
 fn build_hev_config(socks_port: u16) -> String {
     format!(
-        "tunnel:\n  name: {TUN_IFACE}\n  mtu: 1500\n  multi-queue: false\n  ipv4: 198.18.0.1\n  icmp: 'off'\n\nsocks5:\n  port: {socks_port}\n  address: '{SOCKS_HOST}'\n  udp: 'udp'\n  mark: 360\n\nmisc:\n  task-stack-size: 81920\n  tcp-buffer-size: 65536\n  udp-recv-buffer-size: 524288\n  connect-timeout: 10000\n  tcp-read-write-timeout: 300000\n  udp-read-write-timeout: 60000\n  limit-nofile: 65535\n  log-level: warn\n"
+        "tunnel:\n  name: {TUN_IFACE}\n  mtu: 8500\n  multi-queue: false\n  ipv4: 198.18.0.1\n  icmp: 'off'\n\nsocks5:\n  port: {socks_port}\n  address: '{SOCKS_HOST}'\n  udp: 'udp'\n  mark: 360\n\nmisc:\n  task-stack-size: 81920\n  tcp-buffer-size: 65536\n  udp-recv-buffer-size: 524288\n  connect-timeout: 10000\n  tcp-read-write-timeout: 300000\n  udp-read-write-timeout: 60000\n  limit-nofile: 65535\n  log-level: warn\n"
     )
 }
 

@@ -31,11 +31,11 @@ class DpiEngineConfigBuilderTest {
                 "-p", "34567",
                 "--split", "1+s", "--disorder", "3+s", "--tlsrec", "1+s",
                 "-A", "torst",
-                "--split", "1", "--tlsrec", "1+s", "--mod-http", "h,d"
+                "--split", "1", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d"
             ),
             args
         )
-        assertEquals(1500, DpiEngineConfigBuilder.DEFAULT_TUN_MTU)
+        assertEquals(8500, DpiEngineConfigBuilder.DEFAULT_TUN_MTU)
         assertFalse(args.contains("-K"))
         assertFalse(args.contains("u"))
         assertFalse(args.contains("-a"))
@@ -79,7 +79,7 @@ class DpiEngineConfigBuilderTest {
         assertFalse(args.contains("--fake"))
         assertFalse(args.contains("-u"))
         assertFalse(args.contains("-K"))
-        assertEquals(listOf("--split", "1", "--tlsrec", "1+s", "--mod-http", "h,d"), args.takeLast(6))
+        assertEquals(listOf("--split", "1", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d"), args.takeLast(8))
     }
 
     @Test
