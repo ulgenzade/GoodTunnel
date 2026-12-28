@@ -4,6 +4,30 @@ Bu belgede GoodTunnel sürümlerinde eklenen yeni özellikler, iyileştirmeler v
 
 ---
 
+## [2.2.0] - 2026-12-28
+
+### Android DPI, Tünel ve Post-Quantum TLS 1.3 Yenilemesi
+- **Post-Quantum TLS 1.3 (`X25519MLKEM768`) Desteği:** Büyük `ClientHello` paketlerinin parçalanmasını önlemek için TUN `MTU 8500` olarak güncellendi; `ciadpi` tüm `ClientHello` paketini RAM'de eksiksiz alarak SNI alanını her bağlantıda yakalıyor.
+- **Çift SNI Ayrıştırma:** `TR Genel-1`, `TR Alt-6` ve `TR Akıllı Desync (Auto-Torst)` profillerinde `--split 1 --split 1+s --tlsrec 1+s` düzenine geçildi; `TR Alt-5` ise `--split 1+s --tlsrec 1+s --mod-http h,d` olarak ayrıştırıldı.
+- **5G & Mobil Kararlılık:** `goodtunnel_jni.c` içinde `-Wl,--wrap=setsockopt` ile `TCP_SYNCNT` en az `3` olarak sınırlandırıldı, `max_open` kapasitesi `2048`'e çıkarıldı ve `-Wl,--wrap=listen` ile en düşük backlog `128` yapıldı.
+- **Dinamik Port & Temiz Fallback:** Rastgele yerel loopback portu (`20000..59999`), gerçek SOCKS5 el sıkışma doğrulaması (`awaitSocks5Ready`), temiz `-A torst` fallback ve kararsız `-L`/`-u` bayraklarının ayıklanması eklendi.
+
+### Şifreli DNS (DoH) Performans ve Gizlilik İyileştirmeleri
+- **Keep-Alive & Tek Uçuşlu (Single-Flight) Sorgular:** `LocalDohProxy` içinde HTTP Keep-Alive (+1x `Connection: close` yeniden deneme), eşzamanlı aynı sorgular için single-flight birleştirme ve `1024` girdilik TTL LRU önbellek eklendi.
+- **0ms NODATA & Gizlilik Dostu Failover:** `AAAA` ve `HTTPS` kayıtlarında anlık boş yanıt (`NODATA`) ile gecikme azaltıldı; otomatik yedekleme yalnızca `Cloudflare ↔ Google` arasında çalışacak şekilde sınırlandırıldı (Quad9, Mullvad, AdGuard, Özel DoH başka sağlayıcıya gitmez).
+
+### Play Protect Uyumluluğu, Yeni İmza & Arayüz
+- **Play Protect Düzeltmesi:** `REQUEST_INSTALL_PACKAGES` izni ve kullanılmayan `FileProvider` kaldırıldı; uygulama içi güncelleme doğrudan resmi GitHub Releases sayfasına yönlendiriliyor.
+- **Gizlilik Odaklı Yeni İmza Sertifikası:** Konum bilgisi içermeyen 4096-bit RSA sertifikaya (`CN=ulgenzade, O=GoodTunnel`) geçildi. *(Eski imza ile kurulu sürüm üzerine güncellenmez; önce eski sürümün kaldırılması gerekir.)*
+- **Test Siteleri & Okunabilir Profiller:** Tanılama ve Ayarlar üzerinden 15 varsayılan test sitesini görüntüleme, özel test alan adı ekleme/kaldırma ve kesilmeden 3 satır okunan profil açıklamaları eklendi.
+
+### Yeni: GoodTunnel Linux Masaüstü Uygulaması
+- **Hafif Native Uygulama (`Rust + Tauri v2`):** Sıfır JVM bağımlılığı, `rustls` tabanlı TLS ve Obsidian Minimal masaüstü arayüzü ile **evrenselleştirilmiş `.AppImage`**, **`.deb`** ve **`.rpm`** paketleri.
+- **Çift Çalışma Modu:** Root gerektirmeyen **Proxy modu** (GNOME/KDE otomatik sistem vekili) ve tüm uygulama/oyunları kapsayan **Sistem Geneli TUN modu** (`pkexec` + `hev-socks5-tunnel` + `iptables` / `nftables` desteği ve otomatik `trap cleanup`).
+- **Ortak Profiller, Tarayıcı & Hata Raporu:** Android ile birebir aynı 9 profil, 15 hedefli strateji tarayıcı, RAM-only Canlı DNS Monitörü ve tek tıkla gizlilik korumalı **Hata Raporu Al** toplayıcısı.
+
+---
+
 ## [2.1.0] - 2026-12-03
 
 ### Baştan Yenilenen Reklam Engelleyici

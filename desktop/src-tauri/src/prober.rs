@@ -187,7 +187,7 @@ async fn probe_single_target(
         })?;
 
         let req = format!(
-            "HEAD / HTTP/1.1\r\nHost: {}\r\nUser-Agent: GoodTunnel/2.1\r\nConnection: close\r\n\r\n",
+            "HEAD / HTTP/1.1\r\nHost: {}\r\nUser-Agent: GoodTunnel/2.2\r\nConnection: close\r\n\r\n",
             target.host
         );
         tls.write_all(req.as_bytes())

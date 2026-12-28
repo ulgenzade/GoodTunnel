@@ -22,7 +22,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Mutex;
 
 const EVENTS_MAX_ENTRIES: usize = 150;
-const APP_VERSION: &str = "2.1.0";
+const APP_VERSION: &str = "2.2.0";
 pub const RELEASES_URL: &str = "https://github.com/ulgenzade/GoodTunnel/releases";
 
 fn now_epoch_ms() -> u64 {

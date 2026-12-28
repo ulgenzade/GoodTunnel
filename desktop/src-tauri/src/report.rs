@@ -346,7 +346,7 @@ mod tests {
             last_error: Some("pkexec hatası".to_string()),
             proxy_notice: None,
             desktop_env: "GNOME".to_string(),
-            version: "2.1.0".to_string(),
+            version: "2.2.0".to_string(),
         };
         let dns_logs = vec![DnsLogEntry {
             timestamp_ms: 1,

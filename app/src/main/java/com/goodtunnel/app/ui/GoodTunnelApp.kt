@@ -385,10 +385,10 @@ private fun WhatsNewSheet(
 
     val highlights = remember {
         listOf(
-            "Baştan Yenilenen Reklam Engelleyici" to "uBlock Origin, AdGuard ve EasyList listeleri, 5 yerleşik koruma modülü, tek dokunuşla koruma seviyeleri (Hafif / Dengeli / Maksimum), 5–15 dk geçici duraklatma ve tam ekran yönetim.",
-            "İstatistikler, Alan Adı Testi & Hızlı Kurallar" to "Kalıcı engelleme sayacı ve oranı (%), en çok engellenen 5 alan adı, anlık alan adı testi, günlükte arama, otomatik ilk indirme ve toplu kural ekleme/yedekleme.",
-            "Özel Şifreli DNS (DoH) & Akıllı Uyarılar" to "Elle Özel DoH adresi ve Google DNS desteği, Android Özel DNS (Private DNS) çakışma uyarısı, canlı DNS/QUIC durum senkronizasyonu ve dahili ciadpi rehberi.",
-            "Güvenlik Sıkılaştırmaları & Performans" to "SSRF ve yönlendirme koruması, güvenli widget bileşeni, güçlendirilmiş yerel şifreleme ve disk okumadan anlık kural güncellemesiyle daha hızlı deneyim."
+            "Yenilenen DPI, Tünel & Post-Quantum TLS 1.3 Motoru" to "Yeni nesil TLS 1.3 (X25519MLKEM768) paketleri için MTU 8500 ve çift SNI ayrıştırma (--split 1 --split 1+s --tlsrec 1+s), 5G/mobil ağlarda bağlantı düşmelerini önleyen TCP_SYNCNT iyileştirmesi ve 2 kat artırılmış eşzamanlı bağlantı kapasitesi.",
+            "Hızlandırılmış Şifreli DNS (DoH) Proxy" to "HTTP Keep-Alive, tek uçuşlu (single-flight) sorgu birleştirme, 1024 girdilik LRU önbellek ve gizlilik dostu yedekleme (Cloudflare ↔ Google).",
+            "Test Siteleri Yönetimi & Okunabilir Profiller" to "Tanılama ve Ayarlar üzerinden 15 varsayılan test sitesini görüntüleme, özel test alan adı ekleme/kaldırma ve kesilmeden okunan profil açıklamaları.",
+            "Play Protect Temizliği & Linux Masaüstü Sürümü" to "Gereksiz kurulum izni kaldırıldı, gizlilik odaklı yeni imza sertifikasına geçildi, güncellemeler doğrudan GitHub Releases'e yönlendirildi ve resmi Linux masaüstü uygulaması (.AppImage / .deb / .rpm) yayınlandı."
         )
     }
 
