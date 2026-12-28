@@ -225,12 +225,12 @@ static void free_proxy_args(ProxyThreadArgs *ctx) {
 static void reset_byedpi_defaults(void) {
     memset(&params, 0, sizeof(params));
     params.await_int = 10;
-    params.ipv6 = 1;
+    params.ipv6 = 0;
     params.resolve = 1;
     params.udp = 1;
     params.max_open = 2048;
     params.bfsize = 32768;
-    params.baddr.in6.sin6_family = AF_INET6;
+    params.baddr.in.sin_family = AF_INET;
     params.laddr.in.sin_family = AF_INET;
     params.debug = 0;
 

@@ -299,16 +299,13 @@ hev_direct_udp_session_run (HevSocks5SessionUDP *self)
 {
     HevTask *task = hev_task_self ();
     unsigned char *rxbuf = NULL;
-    int timeout;
     int buf_sz;
     int is_v6 = 0;
     int released = 0;
     int fd = -1;
 
-    timeout = hev_config_get_misc_udp_read_write_timeout ();
-    if (timeout <= 0)
-        timeout = 60000;
-    hev_socks5_set_timeout (HEV_SOCKS5 (self), timeout);
+    if (!hev_socks5_get_timeout (HEV_SOCKS5 (self)))
+        return;
 
     fd = socket (AF_INET6, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd >= 0) {
@@ -467,6 +464,13 @@ hev_socks5_session_udp_construct (HevSocks5SessionUDP *self,
     self->pcb = pcb;
     self->mutex = mutex;
     self->data.self = self;
+
+    {
+        int timeout = hev_config_get_misc_udp_read_write_timeout ();
+        if (timeout <= 0)
+            timeout = 60000;
+        hev_socks5_set_timeout (HEV_SOCKS5 (self), timeout);
+    }
 
     return 0;
 }

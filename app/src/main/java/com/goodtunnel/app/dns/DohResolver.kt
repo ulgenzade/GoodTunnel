@@ -513,11 +513,18 @@ object DohResolver {
     ) : SocketFactory() {
         override fun createSocket(): Socket {
             val socket = delegate.createSocket()
-            if (!protectSocket(socket)) {
+            try {
+                if (!socket.isBound) {
+                    socket.bind(InetSocketAddress(0))
+                }
+                if (!protectSocket(socket)) {
+                    throw IOException("VPN DoH soket koruması başarısız")
+                }
+                return socket
+            } catch (t: Throwable) {
                 runCatching { socket.close() }
-                throw IOException("VPN DoH soket koruması başarısız")
+                throw t
             }
-            return socket
         }
 
         override fun createSocket(host: String, port: Int): Socket =
@@ -544,6 +551,8 @@ object DohResolver {
             try {
                 if (localAddr != null) {
                     raw.bind(localAddr)
+                } else if (!raw.isBound) {
+                    raw.bind(InetSocketAddress(0))
                 }
                 if (!protectSocket(raw)) {
                     throw IOException("VPN DoH soket koruması başarısız")
@@ -567,11 +576,18 @@ object DohResolver {
 
         override fun createSocket(): Socket {
             val socket = delegate.createSocket()
-            if (!protectSocket(socket)) {
+            try {
+                if (!socket.isBound) {
+                    socket.bind(InetSocketAddress(0))
+                }
+                if (!protectSocket(socket)) {
+                    throw IOException("VPN DoH soket koruması başarısız")
+                }
+                return socket
+            } catch (t: Throwable) {
                 runCatching { socket.close() }
-                throw IOException("VPN DoH soket koruması başarısız")
+                throw t
             }
-            return socket
         }
 
         override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket {
@@ -613,6 +629,8 @@ object DohResolver {
             try {
                 if (localAddr != null) {
                     raw.bind(localAddr)
+                } else if (!raw.isBound) {
+                    raw.bind(InetSocketAddress(0))
                 }
                 if (!protectSocket(raw)) {
                     throw IOException("VPN DoH soket koruması başarısız")

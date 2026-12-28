@@ -1,6 +1,6 @@
 [package]
 name = "goodtunnel-desktop"
-version = "2.2.1"
+version = "2.2.2"
 description = "GoodTunnel Linux Masaüstü Uygulaması - Yerel DPI aşım ve şifreli DNS"
 authors = ["ulgenzade"]
 edition = "2021"

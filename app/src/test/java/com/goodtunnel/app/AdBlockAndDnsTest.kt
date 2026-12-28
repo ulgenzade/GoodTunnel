@@ -364,4 +364,13 @@ class AdBlockAndDnsTest {
         assertEquals(300L, LocalDohProxy.extractMinTtlSeconds(buildAnswerWithTtl(300)))
         assertEquals(1800L, LocalDohProxy.extractMinTtlSeconds(buildAnswerWithTtl(7200)))
     }
+
+    @Test
+    fun localDohProxyDetectsDdrDiscoveryDomainForNoData() {
+        assertTrue(LocalDohProxy.isDdrDiscoveryDomain("_dns.resolver.arpa"))
+        assertTrue(LocalDohProxy.isDdrDiscoveryDomain("_dns.resolver.arpa."))
+        assertTrue(LocalDohProxy.isDdrDiscoveryDomain("foo._dns.resolver.arpa"))
+        assertFalse(LocalDohProxy.isDdrDiscoveryDomain("youtube.com"))
+        assertFalse(LocalDohProxy.isDdrDiscoveryDomain("resolver.arpa"))
+    }
 }

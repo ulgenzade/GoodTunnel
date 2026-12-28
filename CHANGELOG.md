@@ -4,6 +4,17 @@ Bu belgede GoodTunnel sürümlerinde eklenen yeni özellikler, iyileştirmeler v
 
 ---
 
+## [2.2.2] - 2026-12-28
+
+### YouTube, Android 14/15 DDR DNS ve QUIC Kararlılık Düzeltmeleri
+- **Android 14/15 DDR (`_dns.resolver.arpa`) Bypass Düzeltmesi:** Sistem DDR keşif sorgularına `LocalDohProxy` üzerinden yerel `NOERROR / NODATA` yanıtı verilerek Android'in otomatik DoT/DoH yükseltmesiyle yerel DNS proxy, Canlı DNS Monitörü, `AAAA`/`HTTPS` filtreleri ve Reklam Engelleyici'yi atlaması engellendi.
+- **IPv4-Öncelikli Hızlı Yönlendirme (`params.ipv6 = 0`):** IPv4-ağırlıklı Wi-Fi/mobil ağlarda YouTube ve diğer uygulamaların IPv6 kara deliğine takılmasını önlemek için `ciadpi` dual-stack ayarı `params.ipv6 = 0` ve `AF_INET` değerine alındı.
+- **Temiz Sessiz QUIC (`UDP/443`) Düşürme:** Cronet tabanlı uygulamalarda (YouTube) önbellekli QUIC oturumlarında kilitlenmeye yol açabilen sahte ICMP/ICMPv6 Port Unreachable yanıtları kaldırıldı; DDR + `HTTPS (65)` `NODATA` ile birlikte temiz sessiz düşürme kullanılıyor.
+- **Daha Dengeli El Sıkışma & Dayanıklılık:** İlk el sıkışma zaman aşımı `-T 4:2048` olarak ayarlandı; Her Zaman Açık VPN (Lockdown) modunda `DohResolver` soketleri `protect()` çağrısından önce `bind(0)` ile garanti altına alındı ve `hev-socks5-session-udp.c` içinde oturum kapatma (`terminate`) zaman aşımı yarışı giderildi.
+- **Korunan Kazanımlar:** `v2.2.1` ile gelen Zero-Hop Direct UDP (Roblox/Discord), `MTU 1400`, PQ-TLS 1.3 ClientHello birleştirme ve HTTP/2 `OkHttp` DoH mimarisi eksiksiz korunuyor.
+
+---
+
 ## [2.2.1] - 2026-12-28
 
 ### Zero-Hop Direct UDP, MTU 1400 & PQ-TLS 1.3 İyileştirmesi

@@ -385,10 +385,10 @@ private fun WhatsNewSheet(
 
     val highlights = remember {
         listOf(
-            "Oyunlara Özel Ekspres UDP Hattı (Zero-Hop Direct UDP)" to "Roblox, Discord Ses ve online oyun UDP paketleri artık SOCKS5 proxy kuyruğuna girmeden doğrudan yönlendirilir; ekstra ping ve takılma sıfırlanır.",
-            "Mobil Veriye Uygun MTU 1400 & PQ-TLS Birleştirme" to "4G/5G ve PPPoE ağlarında paket kaybını önleyen MTU 1400 ile birlikte büyük TLS 1.3 (X25519MLKEM768) paketlerinin tünel girişinde eksiksiz birleştirilmesi.",
-            "0.1 ms QUIC Fallback & HTTP/2 Şifreli DNS (DoH)" to "UDP/443 engellemesinde anında ICMP Port Unreachable ile 0.1 ms TCP geçişi, OkHttp HTTP/2 çoklu DNS sorguları, 600 ms yedek yarışı ve Stale-While-Revalidate önbelleği.",
-            "Dual-Stack IPv6, Kara Delik Kurtarma & 3-Katmanlı Fallback" to "IPv6 bağlantıları için tam destek, sessiz engellerde 2.5 sn'de otomatik yedek stratejiye geçen -T 2.5:2048 kurtarması, 3 aşamalı fallback ve devforum.roblox.com dahil 16 test hedefi."
+            "YouTube & Android 14/15 DNS Kararlılığı" to "Android DDR (_dns.resolver.arpa) keşif sorgularına yerel NODATA yanıtı ile yerel DoH proxy, Canlı DNS Monitörü, QUIC filtresi ve Reklam Engelleyici'nin sistem tarafından atlanması engellendi.",
+            "Temiz QUIC Geçişi & IPv4-Öncelikli Hızlı Yönlendirme" to "YouTube ve Cronet tabanlı uygulamalarda takılmaya yol açabilen IPv6 kara deliği ve sahte ICMP QUIC çakışmaları giderilerek anında IPv4 + TCP/TLS geçişi sağlandı.",
+            "Daha Kararlı El Sıkışma & Lockdown DoH Koruması" to "El sıkışma zaman aşımı -T 4:2048 olarak dengelendi, Her Zaman Açık VPN (Lockdown) modunda DoH soket koruması ve UDP oturum kapatma yarışı düzeltildi.",
+            "Zero-Hop Direct UDP & PQ-TLS 1.3 Korundu" to "Roblox ve Discord Ses için doğrudan ekspres UDP hattı, MTU 1400 ve Post-Quantum TLS 1.3 ClientHello birleştirme iyileştirmeleri tam hızla korunuyor."
         )
     }
 

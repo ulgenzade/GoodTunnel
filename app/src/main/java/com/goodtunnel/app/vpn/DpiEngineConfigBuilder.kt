@@ -21,7 +21,7 @@ object DpiEngineConfigBuilder {
     const val DEFAULT_TUN_MTU = 1400
     const val DYNAMIC_PORT_MIN = 20000
     const val DYNAMIC_PORT_SPAN = 40000
-    const val HANDSHAKE_TCP_TIMEOUT_ARG = "2.5:2048"
+    const val HANDSHAKE_TCP_TIMEOUT_ARG = "4:2048"
     const val CACHE_TTL_SECONDS = "600"
 
     private val portRandom = SecureRandom()

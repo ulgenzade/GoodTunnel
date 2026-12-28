@@ -158,7 +158,7 @@ class ProfileSerializationTest {
             listOf(
                 "-i", "127.0.0.1",
                 "-p", "1080",
-                "-T", "2.5:2048",
+                "-T", "4:2048",
                 "--disorder", "3+s", "--tlsrec", "3+s",
                 "-A", "torst,redirect",
                 "-u", "600",
@@ -190,7 +190,7 @@ class ProfileSerializationTest {
             listOf(
                 "-i", "127.0.0.1",
                 "-p", "10808",
-                "-T", "2.5:2048",
+                "-T", "4:2048",
                 "-H", "/data/bypass.txt", "-A", "n",
                 "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d",
                 "-A", "torst,redirect",
@@ -217,7 +217,7 @@ class ProfileSerializationTest {
             listOf(
                 "-i", "127.0.0.1",
                 "-p", "10808",
-                "-T", "2.5:2048",
+                "-T", "4:2048",
                 "--split", "1", "--disorder", "3+s", "--mod-http", "h,d",
                 "-A", "torst",
                 "--tlsrec", "1+s"

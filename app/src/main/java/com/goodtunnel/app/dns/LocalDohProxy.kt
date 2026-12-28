@@ -220,15 +220,15 @@ class LocalDohProxy {
         val queryGen = configGeneration.get()
         val config = activeConfig
         val protector = activeSocketProtector
+        val domain = parseQueryDomain(query) ?: "unknown"
         val qtype = parseQueryType(query)
-        if (qtype == DNS_TYPE_AAAA || (dropQuicActive && qtype == DNS_TYPE_HTTPS)) {
+        if (isDdrDiscoveryDomain(domain) || qtype == DNS_TYPE_AAAA || (dropQuicActive && qtype == DNS_TYPE_HTTPS)) {
             val noDataReply = buildNoDataDnsResponse(query)
             if (noDataReply != null) {
                 sendUdpReply(boundSocket, noDataReply, clientAddr)
                 return
             }
         }
-        val domain = parseQueryDomain(query) ?: "unknown"
         if (domain != "unknown") {
             AdBlockEngine.recordDnsQuery()
         }
@@ -609,6 +609,13 @@ class LocalDohProxy {
         private const val DNS_TYPE_HTTPS = 65
         private const val DNS_CLASS_IN = 1
         private const val BLOCKED_RECORD_TTL_SECONDS = 60
+        private const val DDR_DISCOVERY_DOMAIN = "_dns.resolver.arpa"
+
+        internal fun isDdrDiscoveryDomain(domain: String): Boolean {
+            val normalized = domain.trim().trimEnd('.').lowercase()
+            return normalized == DDR_DISCOVERY_DOMAIN ||
+                normalized.endsWith(".$DDR_DISCOVERY_DOMAIN")
+        }
 
         internal fun fallbackPresetFor(preset: DohPreset, customEndpointUrl: String? = null): DohPreset? {
             if (!customEndpointUrl.isNullOrBlank()) return null

@@ -6,9 +6,9 @@
 
 **Android & Linux İçin %100 Yerel DPI Bypass & Şifreli DNS (DoH) Tüneli**
 
-[![Sürüm](https://img.shields.io/badge/S%C3%BCr%C3%BCm-v2.2.1-e11d48?style=flat-square)](https://github.com/ulgenzade/GoodTunnel/releases/tag/v2.2.1)
+[![Sürüm](https://img.shields.io/badge/S%C3%BCr%C3%BCm-v2.2.2-e11d48?style=flat-square)](https://github.com/ulgenzade/GoodTunnel/releases/tag/v2.2.2)
 [![Android](https://img.shields.io/badge/Android-API%2026%2B-10b981?style=flat-square&logo=android&logoColor=white)](https://developer.android.com/)
-[![Linux](https://img.shields.io/badge/Linux-AppImage%20%7C%20deb%20%7C%20rpm-f59e0b?style=flat-square&logo=linux&logoColor=white)](https://github.com/ulgenzade/GoodTunnel/releases/tag/v2.2.1)
+[![Linux](https://img.shields.io/badge/Linux-AppImage%20%7C%20deb%20%7C%20rpm-f59e0b?style=flat-square&logo=linux&logoColor=white)](https://github.com/ulgenzade/GoodTunnel/releases/tag/v2.2.2)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7f52ff?style=flat-square&logo=kotlin&logoColor=white)](https://kotlinlang.org/)
 [![Rust + Tauri](https://img.shields.io/badge/Desktop-Rust%20%2B%20Tauri%20v2-2563eb?style=flat-square&logo=rust&logoColor=white)](https://tauri.app/)
 [![Motor](https://img.shields.io/badge/Motor-byedpi%20%2B%20hev--socks5--tunnel%20%2B%20Local%20DoH-475569?style=flat-square)](https://github.com/ulgenzade/GoodTunnel)
@@ -22,9 +22,9 @@
 
 ---
 
-## İndirme (`v2.2.1`)
+## İndirme (`v2.2.2`)
 
-En güncel sürümü **[GitHub Releases (v2.2.1)](https://github.com/ulgenzade/GoodTunnel/releases/tag/v2.2.1)** sayfasından indirebilirsiniz:
+En güncel sürümü **[GitHub Releases (v2.2.2)](https://github.com/ulgenzade/GoodTunnel/releases/tag/v2.2.2)** sayfasından indirebilirsiniz:
 
 ### Android (APK)
 
@@ -32,41 +32,41 @@ En güncel sürümü **[GitHub Releases (v2.2.1)](https://github.com/ulgenzade/G
 
 | APK Dosyası | Hedef Cihazlar | Yaklaşık Boyut |
 |---|---|---|
-| `GoodTunnel-v2.2.1-arm64-v8a.apk` | Modern 64-bit Android telefonlar *(Önerilen)* | ~2,6 MB |
-| `GoodTunnel-v2.2.1-armeabi-v7a.apk` | Eski 32-bit ARM Android cihazlar | ~2,4 MB |
-| `GoodTunnel-v2.2.1-x86_64.apk` | 64-bit x86 tablet, ChromeOS ve emülatörler | ~2,6 MB |
-| `GoodTunnel-v2.2.1-x86.apk` | 32-bit x86 cihazlar ve emülatörler | ~2,6 MB |
-| `GoodTunnel-v2.2.1-universal.apk` | Tüm mimarileri tek dosyada barındıran evrensel paket | ~3,8 MB |
+| `GoodTunnel-v2.2.2-arm64-v8a.apk` | Modern 64-bit Android telefonlar *(Önerilen)* | ~2,6 MB |
+| `GoodTunnel-v2.2.2-armeabi-v7a.apk` | Eski 32-bit ARM Android cihazlar | ~2,4 MB |
+| `GoodTunnel-v2.2.2-x86_64.apk` | 64-bit x86 tablet, ChromeOS ve emülatörler | ~2,6 MB |
+| `GoodTunnel-v2.2.2-x86.apk` | 32-bit x86 cihazlar ve emülatörler | ~2,6 MB |
+| `GoodTunnel-v2.2.2-universal.apk` | Tüm mimarileri tek dosyada barındıran evrensel paket | ~3,8 MB |
 
 ### Linux Masaüstü (`x86_64`, `glibc 2.35+`)
 
 | Paket Dosyası | Hedef Dağıtımlar | Yaklaşık Boyut |
 |---|---|---|
-| `GoodTunnel_2.2.1_amd64.AppImage` | Evrensel — Ubuntu 22.04+, Mint, Pop!_OS, Debian 12+, Fedora, Arch, openSUSE | ~81 MB |
-| `GoodTunnel_2.2.1_amd64.deb` | Debian, Ubuntu, Linux Mint, Pop!_OS, Pardus, Kali, Zorin | ~6,0 MB |
-| `GoodTunnel-2.2.1-1.x86_64.rpm` | Fedora, Nobara, openSUSE, Rocky/AlmaLinux 9+ | ~6,0 MB |
+| `GoodTunnel_2.2.2_amd64.AppImage` | Evrensel — Ubuntu 22.04+, Mint, Pop!_OS, Debian 12+, Fedora, Arch, openSUSE | ~81 MB |
+| `GoodTunnel_2.2.2_amd64.deb` | Debian, Ubuntu, Linux Mint, Pop!_OS, Pardus, Kali, Zorin | ~6,0 MB |
+| `GoodTunnel-2.2.2-1.x86_64.rpm` | Fedora, Nobara, openSUSE, Rocky/AlmaLinux 9+ | ~6,0 MB |
 
 **Hızlı Kurulum (Linux):**
 ```bash
 # AppImage (kurulumsuz)
-chmod +x GoodTunnel_2.2.1_amd64.AppImage
-./GoodTunnel_2.2.1_amd64.AppImage
+chmod +x GoodTunnel_2.2.2_amd64.AppImage
+./GoodTunnel_2.2.2_amd64.AppImage
 
 # Debian / Ubuntu (.deb)
-sudo apt install ./GoodTunnel_2.2.1_amd64.deb
+sudo apt install ./GoodTunnel_2.2.2_amd64.deb
 
 # Fedora / openSUSE (.rpm)
-sudo dnf install ./GoodTunnel-2.2.1-1.x86_64.rpm
+sudo dnf install ./GoodTunnel-2.2.2-1.x86_64.rpm
 ```
 
 ---
 
-## v2.2.1 ile Neler Yeni?
+## v2.2.2 ile Neler Yeni?
 
-- **Oyunlara Özel Ekspres UDP Hattı (Zero-Hop Direct UDP):** Oyun ve ses UDP trafiği (Roblox, Discord Ses) artık SOCKS5 proxy kuyruğunu atlayarak dual-stack UDP soketleriyle doğrudan yönlendirilir; ekstra ping ve takılma sıfırlanır.
-- **Mobil Veriye Uygun MTU `1400` & PQ-TLS Birleştirme:** 4G/5G ve PPPoE ağlarında paket kaybını önleyen `MTU 1400` + `IP_PMTUDISC_DONT` koruması ve büyük TLS 1.3 (`X25519MLKEM768`) ClientHello paketlerinin tünel girişinde eksiksiz birleştirilmesi.
-- **0.1 ms QUIC Fallback & HTTP/2 Şifreli DNS (DoH):** `UDP/443` engellemesinde anında ICMP/ICMPv6 Port Unreachable ile ~0.1 ms TCP geçişi; `OkHttp 4.12.0` HTTP/2 çoklu DNS sorguları, `600 ms` hedged failover ve Stale-While-Revalidate (`2048` kayıt, gerçek DNS TTL).
-- **Dual-Stack IPv6, Kara Delik Kurtarma & 3-Katmanlı Fallback:** `params.ipv6 = 1` ile IPv6 desteği, sessiz engellerde `2.5 sn` el sıkışma zaman aşımı (`-T 2.5:2048`), `-u 600` IP strateji önbelleği, 3 aşamalı `torst,redirect` fallback ve `devforum.roblox.com` dahil **16 test hedefi**.
+- **YouTube & Android 14/15 DDR DNS Düzeltmesi:** `_dns.resolver.arpa` keşif sorgularına yerel `NODATA` yanıtı dönülerek sistemin yerel DoH proxy, Canlı DNS Monitörü, QUIC filtresi ve Reklam Engelleyici'yi atlaması engellendi.
+- **Temiz QUIC Geçişi & IPv4-Öncelikli Hızlı Yönlendirme:** Cronet tabanlı uygulamalarda takılmaya yol açabilen IPv6 kara deliği (`params.ipv6 = 0` / `AF_INET`) ve sahte ICMP Port Unreachable çakışmaları giderildi; temiz sessiz UDP/443 düşürme ile kararlı TCP/TLS geçişi sağlandı.
+- **Dengeli Zaman Aşımı, Lockdown DoH & UDP Yarış Düzeltmesi:** `-T 4:2048` el sıkışma zaman aşımı, Lockdown modunda `protect()` öncesi `bind(0)` garantisi ve UDP oturum kapatma yarışı düzeltmesi eklendi.
+- **Zero-Hop Direct UDP & PQ-TLS 1.3 Korundu:** Roblox/Discord Ses için doğrudan ekspres UDP hattı, `MTU 1400`, PQ-TLS 1.3 ClientHello birleştirme ve HTTP/2 `OkHttp` DoH altyapısı korunuyor.
 
 > **[Güncellemeleri detaylıca görmek için tıklayınız (CHANGELOG.md)](CHANGELOG.md)**
 
@@ -78,7 +78,7 @@ sudo dnf install ./GoodTunnel-2.2.1-1.x86_64.rpm
 - **Tamamen Yerel Native Motor:** `byedpi` (`ciadpi`) ve `hev-socks5-tunnel` C kütüphanelerinin Android JNI/NDK (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) ve Linux `x86_64` olarak derlenmiş yerel tünel mimarisi.
 - **Canlı Şifreli DNS (DoH) Proxy:** Tüm UDP/53 sorguları doğrudan yerel DoH proxy'ye yönlendirilerek HTTPS (Cloudflare, Google, Quad9, AdGuard, Mullvad, Control D veya özel DoH) üzerinden çözülür.
 - **Post-Quantum TLS 1.3 Uyumluluğu:** `MTU 1400` + ilk-uçuş `ClientHello` birleştirme ve çift SNI split ile büyük paketler parçalanmadan ayrıştırılır.
-- **Native UDP/443 (QUIC) Filtresi:** Sıfır hız kaybıyla HTTP/3 (QUIC) trafiğini anında ICMP/ICMPv6 Port Unreachable ile TCP/443 DPI bypass yoluna düşürür; oyunların yüksek UDP portlarına ve DNS'e dokunmaz.
+- **Native UDP/443 (QUIC) Filtresi:** DDR/HTTPS `NODATA` ve temiz sessiz `UDP/443` düşürme ile Cronet/YouTube uyumlu TCP/443 DPI bypass geçişi sağlar; oyunların yüksek UDP portlarına ve DNS'e dokunmaz.
 - **IPv6 Sızıntı Koruması & Reklam Engelleyici:** Android'de `::/0` rotası, uBlock/AdGuard/EasyList filtreleri ve özel kurallar; Linux'ta dahili izleyici listesi ve özel kurallar.
 - **Domain Bazlı DPI İstisnaları (Hostlist):** Banka ve e-Devlet gibi alan adlarını DPI ayrıştırmasından hariç tutma.
 - **Always-On VPN, Lockdown & Açılışta Otomatik Başlatma:** Android "Her Zaman Açık VPN" ve cihaz/oturum açılışında otomatik başlatma desteği.

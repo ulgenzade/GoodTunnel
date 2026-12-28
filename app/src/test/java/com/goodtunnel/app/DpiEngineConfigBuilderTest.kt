@@ -29,7 +29,7 @@ class DpiEngineConfigBuilderTest {
             listOf(
                 "-i", "127.0.0.1",
                 "-p", "34567",
-                "-T", "2.5:2048",
+                "-T", "4:2048",
                 "--split", "1+s", "--disorder", "3+s", "--tlsrec", "1+s",
                 "-A", "torst,redirect",
                 "-u", "600",
@@ -58,7 +58,7 @@ class DpiEngineConfigBuilderTest {
             listOf(
                 "-i", "127.0.0.1",
                 "-p", "41234",
-                "-T", "2.5:2048",
+                "-T", "4:2048",
                 "--proto", "t", "--split", "1+s", "--tlsrec", "1+s",
                 "-A", "torst,redirect",
                 "-u", "600",
@@ -90,7 +90,7 @@ class DpiEngineConfigBuilderTest {
         assertFalse(args.contains("-a"))
         assertEquals(
             listOf(
-                "-T", "2.5:2048",
+                "-T", "4:2048",
                 "-H", "/data/bypass.txt", "-A", "n",
                 "--disorder", "3+s", "--tlsrec", "3+s",
                 "-A", "torst,redirect",
