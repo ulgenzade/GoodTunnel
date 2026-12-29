@@ -11,7 +11,9 @@ Bu belgede GoodTunnel sürümlerinde eklenen yeni özellikler, iyileştirmeler v
 - **IPv4-Öncelikli Hızlı Yönlendirme (`params.ipv6 = 0`):** IPv4-ağırlıklı Wi-Fi/mobil ağlarda YouTube ve diğer uygulamaların IPv6 kara deliğine takılmasını önlemek için `ciadpi` dual-stack ayarı `params.ipv6 = 0` ve `AF_INET` değerine alındı.
 - **Temiz Sessiz QUIC (`UDP/443`) Düşürme:** Cronet tabanlı uygulamalarda (YouTube) önbellekli QUIC oturumlarında kilitlenmeye yol açabilen sahte ICMP/ICMPv6 Port Unreachable yanıtları kaldırıldı; DDR + `HTTPS (65)` `NODATA` ile birlikte temiz sessiz düşürme kullanılıyor.
 - **Daha Dengeli El Sıkışma & Dayanıklılık:** İlk el sıkışma zaman aşımı `-T 4:2048` olarak ayarlandı; Her Zaman Açık VPN (Lockdown) modunda `DohResolver` soketleri `protect()` çağrısından önce `bind(0)` ile garanti altına alındı ve `hev-socks5-session-udp.c` içinde oturum kapatma (`terminate`) zaman aşımı yarışı giderildi.
-- **Korunan Kazanımlar:** `v2.2.1` ile gelen Zero-Hop Direct UDP (Roblox/Discord), `MTU 1400`, PQ-TLS 1.3 ClientHello birleştirme ve HTTP/2 `OkHttp` DoH mimarisi eksiksiz korunuyor.
+- **Roblox Mağaza/Kapak Resimleri & Temiz 2-Aşamalı Fallback:** TUN `MTU 8500` ve upstream TCP akışı ile büyük Post-Quantum TLS 1.3 ClientHello paketlerinin tek parçada iletilmesi sağlandı; CDN IP zehirlenmesine yol açan 3. aşama `--fake -1 --ttl 5` ve `-u 600` kaldırılarak temiz 2-aşamalı `torst,redirect` fallback'e geçildi.
+- **Profil Bazlı QUIC Varsayılanı & Yerleşik YouTube Bypass:** `dropQuic` varsayılanı profil ayarına saygı duyacak şekilde düzeltildi (`TR Alt-4` hariç varsayılan kapalı); `ALL_EXCEPT_BYPASS` modunda YouTube medya domainleri (`youtube.com`, `youtu.be`, `googlevideo.com`, `youtubei.googleapis.com`, `ytimg.com`, `ggpht.com`) yerleşik bypass listesine eklendi.
+- **Korunan Kazanımlar:** Zero-Hop Direct UDP (Roblox/Discord Ses) ve HTTP/2 `OkHttp` DoH altyapısı eksiksiz korunuyor.
 
 ---
 

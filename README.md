@@ -66,7 +66,7 @@ sudo dnf install ./GoodTunnel-2.2.2-1.x86_64.rpm
 - **YouTube & Android 14/15 DDR DNS Düzeltmesi:** `_dns.resolver.arpa` keşif sorgularına yerel `NODATA` yanıtı dönülerek sistemin yerel DoH proxy, Canlı DNS Monitörü, QUIC filtresi ve Reklam Engelleyici'yi atlaması engellendi.
 - **Temiz QUIC Geçişi & IPv4-Öncelikli Hızlı Yönlendirme:** Cronet tabanlı uygulamalarda takılmaya yol açabilen IPv6 kara deliği (`params.ipv6 = 0` / `AF_INET`) ve sahte ICMP Port Unreachable çakışmaları giderildi; temiz sessiz UDP/443 düşürme ile kararlı TCP/TLS geçişi sağlandı.
 - **Dengeli Zaman Aşımı, Lockdown DoH & UDP Yarış Düzeltmesi:** `-T 4:2048` el sıkışma zaman aşımı, Lockdown modunda `protect()` öncesi `bind(0)` garantisi ve UDP oturum kapatma yarışı düzeltmesi eklendi.
-- **Zero-Hop Direct UDP & PQ-TLS 1.3 Korundu:** Roblox/Discord Ses için doğrudan ekspres UDP hattı, `MTU 1400`, PQ-TLS 1.3 ClientHello birleştirme ve HTTP/2 `OkHttp` DoH altyapısı korunuyor.
+- **Zero-Hop Direct UDP, Profil Bazlı QUIC & Yerleşik YouTube Bypass:** Roblox/Discord Ses için doğrudan ekspres UDP hattı ve HTTP/2 `OkHttp` DoH altyapısı korunuyor; `MTU 8500` ve temiz 2-aşamalı fallback ile Roblox mağaza/kapak resimleri eksiksiz yükleniyor, `TR Alt-4` hariç QUIC varsayılan olarak açık ve YouTube medya domainleri yerleşik bypass listesinde tutuluyor.
 
 > **[Güncellemeleri detaylıca görmek için tıklayınız (CHANGELOG.md)](CHANGELOG.md)**
 
@@ -77,7 +77,7 @@ sudo dnf install ./GoodTunnel-2.2.2-1.x86_64.rpm
 ### Ağ, DPI Bypass & Gizlilik
 - **Tamamen Yerel Native Motor:** `byedpi` (`ciadpi`) ve `hev-socks5-tunnel` C kütüphanelerinin Android JNI/NDK (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) ve Linux `x86_64` olarak derlenmiş yerel tünel mimarisi.
 - **Canlı Şifreli DNS (DoH) Proxy:** Tüm UDP/53 sorguları doğrudan yerel DoH proxy'ye yönlendirilerek HTTPS (Cloudflare, Google, Quad9, AdGuard, Mullvad, Control D veya özel DoH) üzerinden çözülür.
-- **Post-Quantum TLS 1.3 Uyumluluğu:** `MTU 1400` + ilk-uçuş `ClientHello` birleştirme ve çift SNI split ile büyük paketler parçalanmadan ayrıştırılır.
+- **Post-Quantum TLS 1.3 Uyumluluğu:** `MTU 8500` + çift SNI split ile büyük `ClientHello` paketleri parçalanmadan ayrıştırılır.
 - **Native UDP/443 (QUIC) Filtresi:** DDR/HTTPS `NODATA` ve temiz sessiz `UDP/443` düşürme ile Cronet/YouTube uyumlu TCP/443 DPI bypass geçişi sağlar; oyunların yüksek UDP portlarına ve DNS'e dokunmaz.
 - **IPv6 Sızıntı Koruması & Reklam Engelleyici:** Android'de `::/0` rotası, uBlock/AdGuard/EasyList filtreleri ve özel kurallar; Linux'ta dahili izleyici listesi ve özel kurallar.
 - **Domain Bazlı DPI İstisnaları (Hostlist):** Banka ve e-Devlet gibi alan adlarını DPI ayrıştırmasından hariç tutma.

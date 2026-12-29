@@ -262,7 +262,7 @@ class GoodTunnelVpnService : VpnService() {
         val dnsConfig = resolveEffectiveDns(profile, requestedDnsId)
         val dropQuic = requestedDropQuic
             ?: profileRepository.dropQuicOverride.value
-            ?: true
+            ?: profile.udp.dropQuic
         val excludedPackages = requestedExcludedPackages ?: profileRepository.excludedPackages.value
         val splitTunnelMode = profileRepository.splitTunnelMode.value
 
@@ -726,7 +726,10 @@ class GoodTunnelVpnService : VpnService() {
             }
 
             DpiRoutingMode.ALL_EXCEPT_BYPASS -> {
-                val bypassDomains = profileRepository.bypassDomains.value
+                val bypassDomains = (
+                    DEFAULT_MEDIA_BYPASS_DOMAINS +
+                        profileRepository.bypassDomains.value
+                    )
                     .mapNotNull { ProfileRepository.sanitizeDomainRule(it) }
                     .distinct()
                 writeHostsFile(BYPASS_HOSTS_FILENAME, bypassDomains)?.absolutePath
@@ -951,6 +954,15 @@ class GoodTunnelVpnService : VpnService() {
         private const val ROAMING_DEBOUNCE_MS = 1500L
         private const val BYPASS_HOSTS_FILENAME = "goodtunnel_bypass_hosts.txt"
         private const val TARGET_HOSTS_FILENAME = "goodtunnel_target_hosts.txt"
+
+        internal val DEFAULT_MEDIA_BYPASS_DOMAINS: List<String> = listOf(
+            "youtube.com",
+            "youtu.be",
+            "googlevideo.com",
+            "youtubei.googleapis.com",
+            "ytimg.com",
+            "ggpht.com"
+        )
         private const val TUN_IPV4_ADDRESS = "10.0.0.2"
         private const val TUN_IPV4_PREFIX = 32
         private const val TUN_IPV6_ADDRESS = "fd00:10:0:2::2"

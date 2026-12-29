@@ -386,9 +386,9 @@ private fun WhatsNewSheet(
     val highlights = remember {
         listOf(
             "YouTube & Android 14/15 DNS Kararlılığı" to "Android DDR (_dns.resolver.arpa) keşif sorgularına yerel NODATA yanıtı ile yerel DoH proxy, Canlı DNS Monitörü, QUIC filtresi ve Reklam Engelleyici'nin sistem tarafından atlanması engellendi.",
-            "Temiz QUIC Geçişi & IPv4-Öncelikli Hızlı Yönlendirme" to "YouTube ve Cronet tabanlı uygulamalarda takılmaya yol açabilen IPv6 kara deliği ve sahte ICMP QUIC çakışmaları giderilerek anında IPv4 + TCP/TLS geçişi sağlandı.",
+            "YouTube, QUIC & IPv4-Öncelikli Yönlendirme" to "Profil bazlı QUIC varsayılanı (genel profillerde açık HTTP/3, TR Alt-4'te QUIC koruması), yerleşik YouTube medya bypass'ı, params.ipv6 = 0 ve temiz sessiz UDP/443 düşürme ile YouTube kararlılığı sağlandı.",
             "Daha Kararlı El Sıkışma & Lockdown DoH Koruması" to "El sıkışma zaman aşımı -T 4:2048 olarak dengelendi, Her Zaman Açık VPN (Lockdown) modunda DoH soket koruması ve UDP oturum kapatma yarışı düzeltildi.",
-            "Zero-Hop Direct UDP & PQ-TLS 1.3 Korundu" to "Roblox ve Discord Ses için doğrudan ekspres UDP hattı, MTU 1400 ve Post-Quantum TLS 1.3 ClientHello birleştirme iyileştirmeleri tam hızla korunuyor."
+            "Roblox Resimleri (MTU 8500) & Zero-Hop Direct UDP" to "MTU 8500 ve temiz 2-aşamalı fallback ile Roblox mağaza/kapak resimleri eksiksiz yüklenirken, Roblox ve Discord Ses için doğrudan ekspres UDP hattı tam hızla korunuyor."
         )
     }
 

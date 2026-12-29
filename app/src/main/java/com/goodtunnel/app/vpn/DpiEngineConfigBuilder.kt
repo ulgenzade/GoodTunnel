@@ -18,18 +18,16 @@ import kotlinx.coroutines.withContext
 object DpiEngineConfigBuilder {
     const val SOCKS_HOST = "127.0.0.1"
     const val DEFAULT_SOCKS_PORT = 10808
-    const val DEFAULT_TUN_MTU = 1400
+    const val DEFAULT_TUN_MTU = 8500
     const val DYNAMIC_PORT_MIN = 20000
     const val DYNAMIC_PORT_SPAN = 40000
     const val HANDSHAKE_TCP_TIMEOUT_ARG = "4:2048"
-    const val CACHE_TTL_SECONDS = "600"
 
     private val portRandom = SecureRandom()
 
     private val DEFAULT_FALLBACK_PRIMARY_ARGS = listOf("--split", "1+s", "--tlsrec", "1+s")
     private val FALLBACK_CLEAN_TLSREC = listOf("--split", "1", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d")
     private val FALLBACK_LIGHT_DISORDER = listOf("--disorder", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d")
-    private val FALLBACK_FAKE_TTL = listOf("--fake", "-1", "--ttl", "5", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d")
 
     private data class ParsedProfileGroups(
         val firstGroup: List<String>,
@@ -178,20 +176,7 @@ object DpiEngineConfigBuilder {
                     args.add("-H")
                     args.add(hostsFilePath)
                 }
-                args.add("-u")
-                args.add(CACHE_TTL_SECONDS)
                 args.addAll(secondStageArgs)
-            }
-            if (!hasFakeFlag(parsed.firstGroup)) {
-                args.add("-A")
-                args.add("torst,redirect")
-                if (routingMode == DpiRoutingMode.ONLY_TARGET_DOMAINS && hostsFilePath != null) {
-                    args.add("-H")
-                    args.add(hostsFilePath)
-                }
-                args.add("-u")
-                args.add(CACHE_TTL_SECONDS)
-                args.addAll(FALLBACK_FAKE_TTL)
             }
         }
 
@@ -203,13 +188,6 @@ object DpiEngineConfigBuilder {
             token == "-T" || token == "--tcp-timeout" ||
                 (token.startsWith("-T") && token.length > 2) ||
                 token.startsWith("--tcp-timeout=")
-        }
-
-    private fun hasFakeFlag(groupArgs: List<String>): Boolean =
-        groupArgs.any { token ->
-            token == "-f" || token == "--fake" ||
-                (token.startsWith("-f") && token.length > 2) ||
-                token.startsWith("--fake=")
         }
 
     private fun usesCleanSplitTlsRec1s(groupArgs: List<String>): Boolean {

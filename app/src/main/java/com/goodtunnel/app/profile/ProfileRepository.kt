@@ -409,7 +409,9 @@ class ProfileRepository(context: Context) {
 
     suspend fun getDropQuicEnabled(): Boolean {
         if (_profiles.value.isEmpty()) initialize()
-        return _dropQuicOverride.value ?: true
+        val selected = _profiles.value.firstOrNull { it.id == _selectedProfileId.value }
+            ?: _profiles.value.firstOrNull()
+        return _dropQuicOverride.value ?: (selected?.udp?.dropQuic ?: false)
     }
 
     suspend fun setDropQuicEnabled(enabled: Boolean) = setDropQuicOverride(enabled)

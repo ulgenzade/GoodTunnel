@@ -107,11 +107,9 @@ file(GLOB_RECURSE HEV_TUNNEL_SOURCES
     "${HEV_DIR}/src/*.c"
 )
 list(FILTER HEV_TUNNEL_SOURCES EXCLUDE REGEX "hev-jni\\.c$")
-list(FILTER HEV_TUNNEL_SOURCES EXCLUDE REGEX "hev-socks5-session-tcp\\.c$")
 list(FILTER HEV_TUNNEL_SOURCES EXCLUDE REGEX "hev-socks5-session-udp\\.c$")
 list(FILTER HEV_TUNNEL_SOURCES EXCLUDE REGEX "hev-socks5-tunnel\\.c$")
 list(APPEND HEV_TUNNEL_SOURCES
-    "${CMAKE_CURRENT_SOURCE_DIR}/hev_overrides/hev-socks5-session-tcp.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/hev_overrides/hev-socks5-session-udp.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/hev_overrides/hev-socks5-tunnel.c"
 )

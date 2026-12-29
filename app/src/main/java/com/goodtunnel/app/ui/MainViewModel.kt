@@ -154,7 +154,7 @@ data class MainUiState(
         get() = profiles.firstOrNull { it.id == selectedProfileId } ?: profiles.firstOrNull()
 
     val effectiveDropQuic: Boolean
-        get() = dropQuicOverride ?: true
+        get() = dropQuicOverride ?: (selectedProfile?.udp?.dropQuic ?: false)
 
     val selectedDnsPreset: DohPreset
         get() = DohPreset.fromId(selectedDnsPresetId)
@@ -1793,7 +1793,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val profile = repository.profiles.value.firstOrNull { it.id == profileId }
                 val prepareIntent = VpnService.prepare(getApplication())
                 if (prepareIntent == null) {
-                    val dropQuic = repository.dropQuicOverride.value ?: true
+                    val dropQuic = repository.dropQuicOverride.value ?: (profile?.udp?.dropQuic ?: false)
                     GoodTunnelVpnService.start(
                         context = getApplication(),
                         profileId = profileId,

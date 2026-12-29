@@ -32,15 +32,13 @@ class DpiEngineConfigBuilderTest {
                 "-T", "4:2048",
                 "--split", "1+s", "--disorder", "3+s", "--tlsrec", "1+s",
                 "-A", "torst,redirect",
-                "-u", "600",
-                "--split", "1", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d",
-                "-A", "torst,redirect",
-                "-u", "600",
-                "--fake", "-1", "--ttl", "5", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d"
+                "--split", "1", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d"
             ),
             args
         )
-        assertEquals(1400, DpiEngineConfigBuilder.DEFAULT_TUN_MTU)
+        assertEquals(8500, DpiEngineConfigBuilder.DEFAULT_TUN_MTU)
+        assertFalse(args.contains("-u"))
+        assertFalse(args.contains("--fake"))
         assertFalse(args.contains("-K"))
         assertFalse(args.contains("u"))
         assertFalse(args.contains("-a"))
@@ -61,14 +59,12 @@ class DpiEngineConfigBuilderTest {
                 "-T", "4:2048",
                 "--proto", "t", "--split", "1+s", "--tlsrec", "1+s",
                 "-A", "torst,redirect",
-                "-u", "600",
-                "--disorder", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d",
-                "-A", "torst,redirect",
-                "-u", "600",
-                "--fake", "-1", "--ttl", "5", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d"
+                "--disorder", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d"
             ),
             argsWithProto
         )
+        assertFalse(argsWithProto.contains("-u"))
+        assertFalse(argsWithProto.contains("--fake"))
         assertFalse(argsWithProto.contains("-a"))
     }
 
@@ -87,6 +83,8 @@ class DpiEngineConfigBuilderTest {
         assertFalse(args.contains("ssl_err"))
         assertFalse(args.contains("--oob"))
         assertFalse(args.contains("-K"))
+        assertFalse(args.contains("-u"))
+        assertFalse(args.contains("--fake"))
         assertFalse(args.contains("-a"))
         assertEquals(
             listOf(
@@ -94,11 +92,7 @@ class DpiEngineConfigBuilderTest {
                 "-H", "/data/bypass.txt", "-A", "n",
                 "--disorder", "3+s", "--tlsrec", "3+s",
                 "-A", "torst,redirect",
-                "-u", "600",
-                "--split", "1", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d",
-                "-A", "torst,redirect",
-                "-u", "600",
-                "--fake", "-1", "--ttl", "5", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d"
+                "--split", "1", "--split", "1+s", "--tlsrec", "1+s", "--mod-http", "h,d"
             ),
             args.drop(4)
         )
@@ -167,5 +161,26 @@ class DpiEngineConfigBuilderTest {
             badServer.close()
             worker.join(1000L)
         }
+    }
+
+    @Test
+    fun mediaBypassDomainsIncludeYoutubeAndArePrependedInBypassMode() {
+        val mediaDomains = com.goodtunnel.app.vpn.GoodTunnelVpnService.DEFAULT_MEDIA_BYPASS_DOMAINS
+        assertTrue(mediaDomains.contains("youtube.com"))
+        assertTrue(mediaDomains.contains("googlevideo.com"))
+        assertTrue(mediaDomains.contains("youtubei.googleapis.com"))
+
+        val args = DpiEngineConfigBuilder.buildProxyArgs(
+            rawProfileArgs = listOf("--split", "1", "--split", "1+s", "--tlsrec", "1+s"),
+            routingMode = DpiRoutingMode.ALL_EXCEPT_BYPASS,
+            hostsFilePath = "/data/bypass_hosts.txt",
+            dropQuic = true
+        ).toList()
+
+        val hostsIdx = args.indexOf("-H")
+        assertTrue(hostsIdx >= 0)
+        assertEquals("/data/bypass_hosts.txt", args[hostsIdx + 1])
+        assertEquals("-A", args[hostsIdx + 2])
+        assertEquals("n", args[hostsIdx + 3])
     }
 }
